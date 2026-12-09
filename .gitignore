@@ -1,0 +1,17 @@
+node_modules/
+dist/
+
+# gerados pelo "rayfin up" (dados do deploy: não vão para o Git)
+rayfin/.env
+rayfin/.deployments.json
+.env.local
+.env.*.local
+
+# compilação e temporários do Rayfin
+rayfin/.temp/
+rayfin/**/.rayfin-schema/
+*.tsbuildinfo
+rayfin/functions/runtimemetadata.json
+rayfin/functions/src/types.ts
+rayfin/functions/src/secrets.generated.ts
+rayfin/functions/local.settings.json

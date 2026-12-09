@@ -1,0 +1,30 @@
+# Configuração do Fabric App. Ao copiar este projeto, troque "id" e "name".
+id: fabric-app-base          # vira o nome do item no workspace (sem espaços)
+name: Fabric App Base
+version: 1.0.0
+services:
+  auth:
+    enabled: true
+    fabric:
+      enabled: true          # login com a conta Microsoft (Entra ID) — o único que funciona no Fabric
+    password:
+      enabled: false
+    allowedRedirectUris:
+      - http://localhost:5173
+      # depois do primeiro deploy, acrescente aqui a App URL (https://....fabricapps.net) e rode "npx rayfin up"
+  data:
+    enabled: true
+    dialect: mssql           # no Fabric só MSSQL
+  storage:
+    enabled: true
+  functions:
+    enabled: true
+    auth:
+      type: application      # obrigatório com funções ligadas
+    buildCommand: npm run build
+  staticHosting:
+    enabled: true
+    folder: dist
+    buildCommand: npm run build
+    indexDocument: index.html
+    assetAccess: protected   # o site só abre para quem tem acesso ao item
