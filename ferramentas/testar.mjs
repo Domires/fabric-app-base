@@ -21,6 +21,7 @@ execFileSync(
 const crud = await import(pathToFileURL(path.join(saida, "crud.js")).href);
 const { ENTIDADES, vias } = await import(pathToFileURL(path.join(saida, "entidades.js")).href);
 const { criarDados } = await import(pathToFileURL(path.join(raiz, "src/api/dados-nucleo.js")).href);
+const { alinharPerfilDoToken } = await import(pathToFileURL(path.join(raiz, "src/api/perfil-token.js")).href);
 const sql = await criarSqlEmulado(raiz);
 console.log(`Tabelas: ${sql.tabelas.join(", ")}`);
 
@@ -341,6 +342,51 @@ await teste("dados: gravação pela API confere campos e preenche dono e datas; 
   await dados.salvar("Produto", { Nome: "Caneta" }); // Produto grava pela função
   assert.deepEqual(chamadas[0], ["crudSalvar", { entidade: "Produto", registro: { Nome: "Caneta" } }]);
   assert.ok(!log.some((l) => l.entidade === "Produto" && (l.create || l.update)));
+});
+
+// ---------- dynamic claims: token com perfil antigo é renovado (src/api/perfil-token.js) ----------
+
+await teste("perfil do token: renova quando o perfil mudou; não mexe quando igual ou sem claims", async () => {
+  // auth falso: refreshSession() "roda o provedor" e o token passa a ter o perfil do banco
+  const authFalso = (perfilToken, perfilBanco, { refresh = true, falha } = {}) => {
+    const a = { perfil: perfilToken, renovacoes: 0 };
+    return Object.assign(a, {
+      getClaims: async () => (a.perfil === undefined ? { sub: "1", email: "a@b.com" } : { sub: "1", email: "a@b.com", perfil: a.perfil }),
+      hasRefreshToken: () => refresh,
+      refreshSession: async () => {
+        a.renovacoes++;
+        if (falha) throw Object.assign(new Error("x"), { code: falha });
+        a.perfil = perfilBanco ?? "nenhum";
+      },
+    });
+  };
+  let a = authFalso("operador", "leitor"); // rebaixado
+  let r = await alinharPerfilDoToken(a, "leitor");
+  assert.equal(r.renovado, true);
+  assert.equal(r.claims.perfil, "leitor");
+  assert.equal(a.renovacoes, 1);
+
+  a = authFalso("admin", null); // perdeu o acesso: o provedor devolve "nenhum"
+  assert.equal((await alinharPerfilDoToken(a, null)).claims.perfil, "nenhum");
+
+  a = authFalso("nenhum", null); // igual: não renova
+  assert.equal((await alinharPerfilDoToken(a, null)).renovado, false);
+  a = authFalso("operador", "operador");
+  assert.equal((await alinharPerfilDoToken(a, "operador")).renovado, false);
+  assert.equal(a.renovacoes, 0);
+
+  a = authFalso(undefined, "leitor"); // dynamic claims desligados: token sem "perfil"
+  assert.equal((await alinharPerfilDoToken(a, "leitor")).renovado, false);
+  assert.equal(a.renovacoes, 0);
+
+  a = authFalso("operador", "leitor", { refresh: false }); // sem refresh token
+  r = await alinharPerfilDoToken(a, "leitor");
+  assert.equal(r.renovado, false);
+  assert.match(r.aviso, /saia e entre/);
+
+  a = authFalso("operador", "leitor", { falha: "AUTH_CLAIMS_UNAVAILABLE" }); // cold start: tenta de novo na próxima conferência
+  r = await alinharPerfilDoToken(a, "leitor");
+  assert.deepEqual([r.renovado, r.aviso, r.claims.perfil], [false, "AUTH_CLAIMS_UNAVAILABLE", "operador"]);
 });
 
 console.log(`\n${n} testes passaram.`);

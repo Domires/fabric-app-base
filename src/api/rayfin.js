@@ -8,6 +8,7 @@ import { dataService } from "@microsoft/rayfin-data";
 import { functionsService } from "@microsoft/rayfin-functions";
 import { resolveRayfinFunctionsBaseUrl } from "@microsoft/rayfin-local-dev";
 import { storageService } from "@microsoft/rayfin-storage";
+import { alinharPerfilDoToken as alinharPerfil } from "./perfil-token.js";
 
 export class ErroApi extends Error {
   constructor(status, message) {
@@ -103,6 +104,12 @@ export async function sair() {
 export async function lerClaims() {
   const { client } = await iniciar();
   return client.auth.getClaims().catch(() => null);
+}
+
+/** Renova o token se o perfil dele não é o atual (dynamic claims). Ver src/api/perfil-token.js. */
+export async function alinharPerfilDoToken(perfilAtual) {
+  const { client } = await iniciar();
+  return alinharPerfil(client.auth, perfilAtual);
 }
 
 // ---------- funções ----------

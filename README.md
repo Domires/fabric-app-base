@@ -110,7 +110,7 @@ Três regras para guardar:
 | --- | --- | --- |
 | Caminho | tela → função (`crud.ts`) → `ctx.sql` → banco | tela → `client.data.X` → banco |
 | Quem protege | `crud.ts`, com as regras de `entidades.ts` | A regra da **classe** (`@authenticated` em `rayfin/data`) |
-| Conhece os perfis da base? | Sim, o atual (lê o banco a cada chamada) | Sim, pela claim `perfil` do token ([dynamic claims](#dynamic-claims-o-perfil-dentro-do-token)), mas com **até 24 h de atraso** quando o perfil muda |
+| Conhece os perfis da base? | Sim, o atual (lê o banco a cada chamada) | Sim, pela claim `perfil` do token ([dynamic claims](#dynamic-claims-o-perfil-dentro-do-token)), atualizada pelo app em até 5 min quando o perfil muda ([detalhes](#troca-de-perfil-e-o-token)) |
 | Regras de negócio, campo único, auditoria confiável (`created_by`) | Sim | Não: só tipo, tamanho, obrigatório e a regra de dono da classe |
 | Velocidade | Uma etapa a mais (host de funções) | Direto |
 | Funciona no `npm run dev`? | Só chamando as funções publicadas | Sim |
@@ -126,7 +126,7 @@ Como cada tabela da base usa:
 
 Como escolher para uma tabela nova:
 
-- **Leitura pela API** quando todos podem ler (`ler: "todos"`) ou, com os dynamic claims ligados, quando só alguns perfis leem (`ler: ["operador"]` + regra `claims.perfil` na classe, como o `Produto`). Prefira a função quando uma troca de perfil precisa valer na hora (veja o atraso de até 24 h abaixo).
+- **Leitura pela API** quando todos podem ler (`ler: "todos"`) ou, com os dynamic claims ligados, quando só alguns perfis leem (`ler: ["operador"]` + regra `claims.perfil` na classe, como o `Produto`). Prefira a função quando tirar o acesso precisa valer na hora, à prova de quem chama a API por fora ([troca de perfil e o token](#troca-de-perfil-e-o-token)).
 - **Gravação pela API** só quando a única regra é "cada um mexe no que é seu" e não há regra de negócio. Em qualquer outro caso, grave pela função.
 - O `npm test` confere que as classes batem com `entidades.ts` (teste "coerência"). Ele falha, por exemplo, se uma tabela gravada por função tiver na classe uma regra que libere gravação direta pela API, o que pularia as validações do `crud.ts`.
 
@@ -143,6 +143,7 @@ Como escolher para uma tabela nova:
 | Site (React) | `src/App.jsx`, `src/telas.js` (telas), `src/components/CrudTela.jsx` (tela genérica) |
 | Ler e gravar nas telas | `src/api/dados.js` (`dados.listar`, `obter`, `salvar`, `excluir`) |
 | Ligação do site com o Fabric | `src/api/rayfin.js` (`entrar`, `sair`, `chamar`, `arquivos`) |
+| Perfil no token (dynamic claims) | provedor `udf.authClaims` em `function_app.ts`; renovação do token em `src/api/perfil-token.js` |
 | Configuração do item | `rayfin/rayfin.yml` |
 | Testes sem deploy | `ferramentas/testar.mjs` (`npm test`) |
 
@@ -237,7 +238,7 @@ npm install --save-dev @microsoft/rayfin-cli typescript @types/node
    - crie `rayfin/functions/package.json`, `tsconfig.json`, `host.json` **(copie)** e rode `npm --prefix rayfin/functions install` (ou use `npx rayfin functions init`, que gera a estrutura oficial);
    - copie `src/crud.ts` e `src/function_app.ts`;
    - escreva o seu `src/entidades.ts`.
-6. **Ligação do site com o Fabric**: copie `src/api/rayfin.js`, `src/api/dados.js` e `src/api/dados-nucleo.js` **(copie)**.
+6. **Ligação do site com o Fabric**: copie `src/api/rayfin.js`, `src/api/dados.js`, `src/api/dados-nucleo.js` e `src/api/perfil-token.js` **(copie)**.
 7. **Telas**: `src/main.jsx`, `src/App.jsx`, `src/telas.js`, `src/components/CrudTela.jsx`, `src/components/Arquivo.jsx`, `src/estilo.css`.
 8. **Ferramentas de teste**: `ferramentas/testar.mjs` e `ferramentas/sql-emulado.mjs` **(copie)**. Depois faça o deploy ([seção 3](#3-primeiro-deploy)).
 
@@ -1244,7 +1245,7 @@ A base já vem com os dynamic claims **ligados**:
  login ──► provedor udf.authClaims (lê ADMINS + Usuarios) ──► token com perfil="operador" ──► regras das classes usam claims.perfil
 ```
 
-**Conferir:** depois do `npx rayfin up`, saia e entre de novo (a claim só entra num token novo) e abra F12 > Console. O app mostra `Claims do token: {..., perfil: "admin"} | perfil pelas funções: admin`. Os dois têm de ser iguais. Numa tela sua: `const claims = await lerClaims()` (`src/api/rayfin.js`).
+**Conferir:** depois do `npx rayfin up`, saia e entre de novo (a claim só entra num token novo) e abra a tela Produtos como admin ou operador: ela lista pela API, com a regra `claims.perfil`. Se o token vier sem a claim, o console mostra `Token sem a claim perfil: ...` com o motivo. Numa tela sua: `const claims = await lerClaims()` (`src/api/rayfin.js`).
 
 **Usar numa classe** (toda claim personalizada chega como texto). O `Produto` da base já usa:
 
@@ -1252,14 +1253,35 @@ A base já vem com os dynamic claims **ligados**:
 @authenticated('read', { policy: (claims) => claims.perfil.eq('admin').or(claims.perfil.eq('operador')) })
 ```
 
-> ⚠️ **Atraso de até 24 horas na troca de perfil.** O perfil fica gravado no token no momento do login, e o token vale **até 24 horas**. Se um admin troca o perfil de alguém na tela Usuários (ou desativa o cadastro, ou tira o e-mail do `ADMINS`):
+#### Troca de perfil e o token
+
+O perfil entra no token no login, e o token vale **até 24 horas**. Para uma troca de perfil feita na tela Usuários (ou desativar o cadastro, ou mudar o `ADMINS`) não esperar esse tempo, o app renova o token sozinho:
+
+```
+ App.jsx, ao abrir, a cada 5 min e ao voltar para a aba
+   │
+ chamar("contexto") ──► perfil atual (as funções leem o banco)
+   │
+ perfil do token igual? ──sim──► nada a fazer
+   │ não
+ client.auth.refreshSession() ──► o provedor de claims roda de novo ──► token novo com o perfil atual
+   │
+ menu e tabelas atualizados, sem a pessoa sair do app
+```
+
+- O código: `alinharPerfilDoToken` em `src/api/perfil-token.js` (o teste "perfil do token" do `npm test` cobre os casos) e a conferência em `src/App.jsx`.
+- O intervalo é `CONFERIR_PERFIL_MINUTOS` no topo de `App.jsx` (padrão 5; `0` desliga). Cada conferência é uma chamada à função `contexto`; a renovação só acontece quando o perfil mudou.
+- Para a mudança valer **na hora** para alguém, peça para a pessoa sair e entrar de novo, ou só trocar de aba e voltar.
+
+> ⚠️ **Limite: tirar acesso pela API não é instantâneo contra quem age de propósito.** A renovação acima roda **no navegador** da própria pessoa. Quem copiar o token antigo e chamar a API de dados por fora (sem o app) continua com o perfil antigo **até o token vencer (até 24 h)**. Não existe como encurtar a validade do token (o `rayfin.yml` só configura a do *refresh token*) nem como um admin derrubar a sessão de outra pessoa (`signOutAll()` só derruba as sessões de quem chama).
 >
-> - **pelas funções** (toda gravação, e as tabelas com leitura `"funcao"`): vale **na hora**, porque elas leem o banco a cada chamada;
-> - **pela API de dados** (tabelas com leitura `"api"` e regra com `claims.perfil`, como o `Produto`): a pessoa continua com o perfil antigo **até sair e entrar de novo ou o token vencer (até 24 h)**. Ex.: um operador rebaixado a leitor ainda lê os produtos nesse intervalo; um leitor promovido a operador só passa a ver os produtos depois de entrar de novo.
+> - **Ganhar** acesso (promoção): resolvido, vale em até 5 min.
+> - **Perder** acesso (rebaixamento, desativação): vale em até 5 min no app; contra uso proposital da API por fora, até 24 h.
+> - **Gravação** e tabelas com leitura `"funcao"`: valem **na hora** sempre, porque as funções leem o banco a cada chamada.
 >
-> Para a troca valer antes, peça para a pessoa sair e entrar de novo. Para tabelas em que isso não pode esperar (dados sensíveis), use leitura `"funcao"`.
->
-> O mesmo vale para você ao testar: depois de um `npx rayfin up` que muda o provedor, ou de trocar o próprio perfil, saia e entre de novo (ou use uma janela anônima). O navegador guarda o token antigo.
+> Tabela em que perder o acesso tem de valer na hora em qualquer caso (salários, dados pessoais): use leitura `"funcao"`.
+
+Ao testar depois de um `npx rayfin up` que muda o provedor, saia e entre de novo (ou use uma janela anônima): o navegador guarda o token antigo.
 
 **Cuidados:**
 
@@ -1451,7 +1473,7 @@ Na dúvida, rode `npx rayfin up`: ele publica tudo.
 | Login fora do portal não volta | A URL não está em `allowedRedirectUris` |
 | Janela de login não abre (bloqueada) | `entrar()` não foi chamado direto num clique |
 | Usuário não abre o app | Falta a permissão **Executar e interagir** no item |
-| Troquei o perfil de alguém e a pessoa ainda vê (ou ainda não vê) uma tabela | Tabela lida pela API com `claims.perfil`: o perfil do token só muda no próximo login (até 24 h). Peça para a pessoa sair e entrar de novo ([seção 12](#dynamic-claims-o-perfil-dentro-do-token)) |
+| Troquei o perfil de alguém e a pessoa ainda vê (ou ainda não vê) uma tabela | Tabela lida pela API com `claims.perfil`: o app renova o token em até 5 min (ou quando a pessoa volta para a aba). Para valer na hora, peça para ela sair e entrar de novo ([troca de perfil e o token](#troca-de-perfil-e-o-token)) |
 | Tela de uma tabela lida pela API vem vazia, sem erro | A regra da classe barrou a leitura: perfil do token fora da regra, token antigo (saia e entre de novo) ou dynamic claims desligados |
 | Login falha com `AUTH_CLAIMS_FAILED` / `AUTH_CLAIMS_INVALID_OUTPUT` | O provedor de dynamic claims falhou (ou o SQL nele não está liberado no tenant). Desligue: `dynamicClaims.enabled: false` + `npx rayfin up --exclude-services functions` ([seção 12](#12-perfis-e-permissões)) |
 | `AUTH_CLAIMS_UNAVAILABLE` no login | Cold start das funções. Espere 1–2 min e entre de novo |
