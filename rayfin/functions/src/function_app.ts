@@ -11,8 +11,21 @@ type Ctx = RayfinContext & WithSql; // "& WithSql" libera ctx.sql (SQL no banco 
 
 const udf = new UserDataFunctions();
 
+// Claims do token de quem chamou. Com o provedor de dynamic claims declarado, ctx.getClaims() exige a claim
+// "perfil" e lança erro quando ela falta (token anterior ao deploy, ou a plataforma não emitiu a claim).
+// As funções não dependem dela, então caem para a leitura direta do token (o host já validou a assinatura).
+function lerClaimsDoToken(ctx: Ctx): Record<string, unknown> {
+  try {
+    return ctx.getClaims() as unknown as Record<string, unknown>;
+  } catch (e) {
+    console.warn("dynamic claims: token sem a claim esperada; lendo o token direto.", (e as Error)?.message);
+    const parte = String(ctx.accessToken || "").split(".")[1] || "";
+    return JSON.parse(Buffer.from(parte, "base64url").toString("utf8") || "{}");
+  }
+}
+
 function contexto(ctx: Ctx): crud.Contexto {
-  const claims = ctx.getClaims() as unknown as Record<string, unknown>;
+  const claims = lerClaimsDoToken(ctx);
   const email = String(claims.email || "").trim().toLowerCase();
   if (!email) throw new crud.ErroApp(401, "Não foi possível identificar o usuário logado.");
   // Segredo ADMINS: e-mails dos administradores separados por ";" (npx rayfin secret set ADMINS).
