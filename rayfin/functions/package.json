@@ -4,15 +4,17 @@
   "private": true,
   "type": "module",
   "description": "Funções do Fabric App (backend): CRUD genérico em src/crud.ts, tabelas liberadas em src/entidades.ts.",
-  "main": "src/function_app.ts",
+  "main": "dist/src/function_app.js",
   "scripts": {
-    "build": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
-    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json"
+    "build": "tsc --build",
+    "build:watch": "tsc --build --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@microsoft/fabric-user-data-functions": "2.1.0"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7"
+    "@types/node": "^24.19.5",
+    "typescript": "^6.0.3"
   }
 }

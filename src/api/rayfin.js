@@ -1,9 +1,12 @@
-// Ligação do site com o Fabric App: login, funções (backend) e arquivos (Storage).
-// Copie igual em todo projeto. As telas usam só: entrar, sair, estaLogado, chamar, crud e arquivos.
+// Ligação do site com o Fabric App: login, funções (backend), API de dados e arquivos (Storage).
+// Copie igual em todo projeto. As telas usam: entrar, sair, estaLogado, chamar, arquivos,
+// e "dados" (src/api/dados.js), que lê e grava pela função ou pela API de dados conforme a tabela.
 import { RayfinClient, resolveRayfinConfig } from "@microsoft/rayfin-client";
 import { browserSession } from "@microsoft/rayfin-auth";
 import { ensureSignedInWithFabric, initEmbeddedAuth } from "@microsoft/rayfin-auth-provider-fabric";
+import { dataService } from "@microsoft/rayfin-data";
 import { functionsService } from "@microsoft/rayfin-functions";
+import { resolveRayfinFunctionsBaseUrl } from "@microsoft/rayfin-local-dev";
 import { storageService } from "@microsoft/rayfin-storage";
 
 export class ErroApi extends Error {
@@ -14,10 +17,20 @@ export class ErroApi extends Error {
 }
 
 const env = import.meta.env;
+
+// Onde rodam as funções no "npm run dev":
+// - false (padrão): nas funções PUBLICADAS no Fabric. Necessário nesta base, porque o crud.ts usa ctx.sql,
+//   e o SDK só libera ctx.sql numa chamada publicada (no host local ele responde
+//   "Raw SQL access is not available when running locally").
+// - true: no host local que o "rayfin dev" sobe (porta 7071), para depurar funções que NÃO usam ctx.sql.
+// No site publicado este valor não muda nada.
+const FUNCOES_LOCAIS = false;
+
 let pronto = null;
+let conexao = null; // { client, opcoes } depois que iniciar() termina
 
 // Cria o cliente uma vez. Publicado: URL e chave vêm do rayfin.config.json do próprio site.
-// Em "npm run dev": do .env.local que o "rayfin up" gera.
+// Em "npm run dev": do .env.local que o "rayfin dev" gera.
 function iniciar() {
   pronto ??= (async () => {
     const { baseUrl, publishableKey, runtimeConfig } = await resolveRayfinConfig({
@@ -33,8 +46,11 @@ function iniciar() {
       baseUrl,
       publishableKey,
       runtimeConfig,
+      // undefined = funções publicadas. resolveRayfinFunctionsBaseUrl() só devolve um endereço no "npm run dev"
+      // (rota /.rayfin/api/... do Vite, repassada ao host local); no build publicado devolve undefined.
+      functionsBaseUrl: FUNCOES_LOCAIS ? resolveRayfinFunctionsBaseUrl() : undefined,
       auth: browserSession({ storage: true }),
-      services: { functions: functionsService(), storage: storageService() },
+      services: { data: dataService(), functions: functionsService(), storage: storageService() },
     });
     const opcoes = {
       workspaceId: runtimeConfig.workspaceId,
@@ -43,12 +59,18 @@ function iniciar() {
       tenantId: runtimeConfig.tenantId,
       returnOrigin: window.location.origin,
     };
-    // aberto dentro do portal do Fabric: entra sozinho
+    // aberto dentro do portal do Fabric: entra sozinho (devolve null fora do portal ou se falhar)
     await initEmbeddedAuth(client.auth, opcoes).catch((e) => console.warn("login embutido falhou:", e));
-    return { client, opcoes };
+    return (conexao = { client, opcoes });
   })();
   pronto.catch(() => (pronto = null));
   return pronto;
+}
+
+/** Cliente pronto e id de quem está logado (o mesmo claims.sub das regras das classes). Usado por src/api/dados.js. */
+export async function conexaoDados() {
+  const { client } = await iniciar();
+  return { client, usuarioId: client.auth.getSession?.()?.user?.id ?? "" };
 }
 
 // ---------- login ----------
@@ -58,10 +80,14 @@ export async function estaLogado() {
   return !!client.auth.getSession?.()?.isAuthenticated;
 }
 
-/** Fora do portal: chame num clique (abre a aba de login do Fabric). */
-export async function entrar() {
-  const { client, opcoes } = await iniciar();
-  await ensureSignedInWithFabric(client.auth, opcoes);
+/**
+ * Fora do portal: chame direto no onClick de um botão (abre a janela de login do Fabric).
+ * O navegador só deixa abrir a janela quando ela sai do clique sem espera antes,
+ * por isso o cliente já pronto é usado sem "await".
+ */
+export function entrar() {
+  if (!conexao) return iniciar().then(({ client, opcoes }) => ensureSignedInWithFabric(client.auth, opcoes));
+  return ensureSignedInWithFabric(conexao.client.auth, conexao.opcoes);
 }
 
 export async function sair() {
@@ -89,6 +115,7 @@ export async function chamar(nome, dados = {}) {
 }
 
 /** CRUD genérico: as tabelas liberadas estão em rayfin/functions/src/entidades.ts. */
+/** CRUD só pelas funções (ignora a via configurada). Nas telas, prefira "dados" (src/api/dados.js). */
 export const crud = {
   listar: (entidade, opcoes = {}) => chamar("crudListar", { entidade, ...opcoes }),
   obter: (entidade, id) => chamar("crudObter", { entidade, id }),

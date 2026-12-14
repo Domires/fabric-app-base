@@ -5,13 +5,14 @@ button:disabled { opacity: .5; cursor: default; }
 button.primario { background: #0f6cbd; border-color: #0f6cbd; color: #fff; }
 button.perigo { color: #b42318; }
 input, select, textarea { font: inherit; padding: 6px 8px; border: 1px solid #c8ccd1; border-radius: 6px; width: 100%; }
-input[type="checkbox"] { width: auto; }
+input[type="checkbox"] { width: auto; align-self: flex-start; }
 
 header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: #fff; border-bottom: 1px solid #e3e5e8; }
 header nav { display: flex; gap: 4px; flex: 1; }
 header nav button { border: none; background: none; }
 header nav button.ativo { background: #e8f1fb; color: #0f6cbd; font-weight: 600; }
 .usuario { display: flex; align-items: center; gap: 8px; color: #59636e; }
+.perfil { background: #e8f1fb; color: #0f6cbd; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
 main { padding: 20px; max-width: 1200px; margin: 0 auto; }
 
 .barra { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

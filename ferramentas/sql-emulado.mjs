@@ -35,6 +35,8 @@ export async function criarSqlEmulado(raiz) {
 
   return {
     tabelas: [...tabelas],
+    // permissões geradas a partir das classes (@authenticated), por entidade: o que vale na API de dados
+    permissoes: Object.fromEntries(Object.entries(config.entities).map(([nome, e]) => [nome, { tabela: typeof e.source === "string" ? e.source : e.source.object, permissoes: e.permissions }])),
     async query(sql, params) {
       if (/FROM sys\.tables/i.test(sql)) {
         const nome = params?.nome;

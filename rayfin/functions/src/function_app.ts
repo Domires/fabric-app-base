@@ -17,17 +17,19 @@ function contexto(ctx: Ctx): crud.Contexto {
   if (!email) throw new crud.ErroApp(401, "Não foi possível identificar o usuário logado.");
   // Segredo ADMINS: e-mails dos administradores separados por ";" (npx rayfin secret set ADMINS).
   // Opcional: sem ele, os administradores vêm só da tabela de usuários.
-  let admins = "";
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- segredo opcional
-    admins = ctx.getSecret("ADMINS") || "";
-  } catch {
-    admins = "";
-  }
+  const admins = segredoOpcional(ctx, "ADMINS");
   return { sql: ctx.sql, email, admins: admins.toLowerCase().split(/[;,\s]+/).filter(Boolean) };
 }
 
-// quem está logado: { email, isAdmin }
+// Lê um segredo por ctx.Secrets sem falhar quando ele ainda não foi criado.
+// (ctx.Secrets.NOME lança erro se o segredo não existe; o "in" só pergunta se ele existe.)
+// Com o segredo já criado, prefira o acesso tipado direto: ctx.Secrets.NOME.
+function segredoOpcional(ctx: Ctx, nome: string): string {
+  const segredos = ctx.Secrets as Readonly<Record<string, string>>;
+  return nome in segredos ? segredos[nome] : "";
+}
+
+// quem está logado e o que pode: { email, perfil, isAdmin, perfis, acessos: { Entidade: { ler, gravar, dono } } }
 udf.func(
   "contexto",
   async (dados: string, ctx: Ctx): Promise<string> => crud.executar(async () => crud.quemSou(contexto(ctx))),

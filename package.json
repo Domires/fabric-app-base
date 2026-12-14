@@ -4,12 +4,17 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Projeto base de Fabric App (Rayfin): CRUD genérico com tabelas, funções, upload de arquivos e login do Fabric.",
+  "engines": {
+    "node": ">=24.0.0 <25.0.0"
+  },
   "scripts": {
     "postinstall": "npm --prefix rayfin/functions install",
-    "dev": "vite",
+    "dev": "rayfin dev",
+    "dev:frontend": "vite",
+    "prebuild": "rayfin env --framework vite",
     "build": "vite build",
     "rayfin": "node node_modules/@microsoft/rayfin-cli/scripts/main",
-    "verificar": "node node_modules/typescript/bin/tsc -p rayfin && node node_modules/typescript/bin/tsc -p rayfin/functions",
+    "verificar": "node node_modules/typescript/bin/tsc -p rayfin && npm --prefix rayfin/functions run typecheck",
     "test": "node ferramentas/testar.mjs"
   },
   "dependencies": {
@@ -17,16 +22,24 @@
     "@microsoft/rayfin-auth-provider-fabric": "^2.1.0",
     "@microsoft/rayfin-client": "^2.1.0",
     "@microsoft/rayfin-core": "^2.1.0",
+    "@microsoft/rayfin-data": "^2.1.0",
     "@microsoft/rayfin-functions": "^2.1.0",
+    "@microsoft/rayfin-local-dev": "^2.1.0",
     "@microsoft/rayfin-storage": "^2.1.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@microsoft/rayfin-cli": "^2.1.0",
-    "@types/node": "^22.20.7",
-    "@vitejs/plugin-react": "^4.4.1",
-    "typescript": "^5.9.3",
-    "vite": "^6.3.5"
+    "@types/node": "^24.19.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.3"
+  },
+  "allowScripts": {
+    "@azure/msal-node-extensions@1.5.32": true,
+    "esbuild@0.28.1": true,
+    "keytar@7.9.0": true,
+    "protobufjs@7.6.6": true
   }
 }

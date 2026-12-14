@@ -1,19 +1,22 @@
-// Estrutura do app: login do Fabric, cabeçalho com menu e a tela escolhida.
+// Estrutura do app: login do Fabric, cabeçalho com menu (só as telas que o perfil pode ver) e a tela escolhida.
 import { useEffect, useState } from "react";
+import { dados } from "./api/dados";
 import { chamar, entrar, estaLogado, sair } from "./api/rayfin";
 import CrudTela from "./components/CrudTela";
-import { TELAS } from "./telas";
+import { podeVer, TELAS } from "./telas";
 
 export default function App() {
   const [estado, setEstado] = useState("carregando"); // carregando | entrar | pronto | erro
-  const [usuario, setUsuario] = useState(null);
+  const [usuario, setUsuario] = useState(null); // { email, perfil, isAdmin, perfis, acessos }
   const [erro, setErro] = useState("");
   const [telaId, setTelaId] = useState(TELAS[0].id);
 
   async function iniciarSessao() {
     try {
       if (!(await estaLogado())) return setEstado("entrar");
-      setUsuario(await chamar("contexto"));
+      const eu = await chamar("contexto");
+      dados.configurar(eu.acessos); // como cada tabela é lida e gravada (função ou API de dados)
+      setUsuario(eu);
       setEstado("pronto");
     } catch (e) {
       setErro(e.message);
@@ -45,7 +48,21 @@ export default function App() {
       </div>
     );
 
-  const telas = TELAS.filter((t) => !t.soAdmin || usuario?.isAdmin);
+  const telas = TELAS.filter((t) => podeVer(t, usuario));
+
+  // perfil null (não cadastrado num app fechado, inativo) ou nenhuma tela liberada para o perfil
+  if (!usuario.perfil || !telas.length)
+    return (
+      <div className="centro">
+        <h1>Fabric App Base</h1>
+        <p>
+          {usuario.email}: {usuario.perfil ? `o perfil "${usuario.perfil}" não tem telas liberadas.` : "seu usuário não tem acesso a este app."}
+        </p>
+        <p>Peça a um administrador para cadastrá-lo na tela Usuários.</p>
+        <button onClick={sair}>Sair</button>
+      </div>
+    );
+
   const tela = telas.find((t) => t.id === telaId) || telas[0];
 
   return (
@@ -60,13 +77,13 @@ export default function App() {
           ))}
         </nav>
         <span className="usuario">
-          {usuario?.email}
-          {usuario?.isAdmin && " (admin)"}
+          {usuario.email} <span className="perfil">{usuario.perfil}</span>
           <button onClick={sair}>Sair</button>
         </span>
       </header>
       <main>
-        <CrudTela key={tela.id} tela={tela} />
+        {/* tela própria (componente) ou a tela genérica de cadastro */}
+        {tela.componente ? <tela.componente key={tela.id} usuario={usuario} /> : <CrudTela key={tela.id} tela={tela} usuario={usuario} />}
       </main>
     </>
   );
