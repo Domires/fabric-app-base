@@ -96,6 +96,15 @@ export async function sair() {
   window.location.reload();
 }
 
+/**
+ * Claims do token de quem está logado (sub, email, role... e as dos dynamic claims, como "perfil").
+ * Toda claim personalizada chega como texto. null se não houver sessão.
+ */
+export async function lerClaims() {
+  const { client } = await iniciar();
+  return client.auth.getClaims().catch(() => null);
+}
+
 // ---------- funções ----------
 
 /** Chama uma função do backend (rayfin/functions) e devolve "data". Erros viram ErroApi com a mensagem do servidor. */

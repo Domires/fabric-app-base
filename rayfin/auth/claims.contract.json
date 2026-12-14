@@ -1,0 +1,7 @@
+{
+  "claims": {
+    "perfil": {
+      "type": "string"
+    }
+  }
+}

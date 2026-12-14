@@ -5,6 +5,9 @@ version: 1.0.0
 services:
   auth:
     enabled: true
+    dynamicClaims:
+      enabled: true          # põe o perfil do usuário no token (claim "perfil"); provedor em functions/src/function_app.ts
+                             # se o login falhar por causa dele: false aqui e "npx rayfin up --exclude-services functions"
     fabric:
       enabled: true          # login com a conta Microsoft (Entra ID) — o único que funciona no Fabric
     password:

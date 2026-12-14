@@ -1,7 +1,7 @@
 // Estrutura do app: login do Fabric, cabeçalho com menu (só as telas que o perfil pode ver) e a tela escolhida.
 import { useEffect, useState } from "react";
 import { dados } from "./api/dados";
-import { chamar, entrar, estaLogado, sair } from "./api/rayfin";
+import { chamar, entrar, estaLogado, lerClaims, sair } from "./api/rayfin";
 import CrudTela from "./components/CrudTela";
 import { podeVer, TELAS } from "./telas";
 
@@ -15,6 +15,8 @@ export default function App() {
     try {
       if (!(await estaLogado())) return setEstado("entrar");
       const eu = await chamar("contexto");
+      // dynamic claims: o perfil do token deve ser igual ao das funções (F12 > Console)
+      lerClaims().then((claims) => console.info("Claims do token:", claims, "| perfil pelas funções:", eu.perfil));
       dados.configurar(eu.acessos); // como cada tabela é lida e gravada (função ou API de dados)
       setUsuario(eu);
       setEstado("pronto");

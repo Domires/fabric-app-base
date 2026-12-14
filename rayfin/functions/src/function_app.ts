@@ -4,7 +4,7 @@
 //
 // Função nova: copie um bloco udf.func, troque o nome (camelCase, nunca começando com "admin") e chame no
 // navegador com chamar("nomeNovo", { ... }) (src/api/rayfin.js). Publique com "npx rayfin up".
-import { UserDataFunctions, type RayfinContext, type WithSql } from "@microsoft/fabric-user-data-functions";
+import { UserDataFunctions, type AuthClaimsContext, type RayfinContext, type WithSql } from "@microsoft/fabric-user-data-functions";
 import * as crud from "./crud.js";
 
 type Ctx = RayfinContext & WithSql; // "& WithSql" libera ctx.sql (SQL no banco do app)
@@ -79,3 +79,15 @@ udf.func(
     }),
   [],
 );
+
+// DYNAMIC CLAIMS: roda a cada login (e renovação do token) e põe o perfil no token como a claim "perfil".
+// Mesma regra das funções (crud.perfilDe): segredo ADMINS → tabela Usuarios → PERFIL_PADRAO.
+// "nenhum" = sem acesso (o login continua; o app mostra a tela "sem acesso").
+// Nas classes de rayfin/data: policy: (claims, item) => claims.perfil.eq("admin")  (o valor chega como texto).
+// No navegador: await lerClaims() (src/api/rayfin.js). Liga/desliga em rayfin.yml (services.auth.dynamicClaims).
+udf.authClaims(async (ctx: AuthClaimsContext & WithSql): Promise<{ perfil: string }> => {
+  const email = String(ctx.auth.email || "").trim().toLowerCase();
+  const admins = String(ctx.getSecret("ADMINS") || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
+  const perfil = await crud.perfilDe({ sql: ctx.sql, email, admins });
+  return { perfil: perfil ?? "nenhum" };
+});

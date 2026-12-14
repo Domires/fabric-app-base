@@ -1221,7 +1221,36 @@ Por isso a regra da classe precisa combinar com `entidades.ts` (o teste "coerên
 - tabela gravada pela API: regra de dono em todas as ações, como a `Nota`;
 - nunca deixe a classe sem regra: sem nenhuma, ela recebe `authenticated: *` (ler e gravar direto).
 
-> **Limite:** a API de dados não conhece os perfis desta base, porque o perfil fica no banco e não vai no token de login. Uma regra de classe não consegue dizer "só operadores leem". Com `@authenticated('read')`, qualquer pessoa logada no app (até um "sem acesso" de um app fechado) consegue ler a tabela pela API de dados. Por isso a leitura `"api"` exige `ler: "todos"`. Para a API de dados respeitar perfis, o caminho oficial são os **dynamic claims** (`udf.authClaims`, que põe o perfil no token). Antes de adotar, teste no seu tenant: o `authClaims` que lê o banco depende de um recurso que a plataforma libera à parte, e, onde ele não estiver ligado, o login falha para todos.
+> **Limite sem dynamic claims:** a API de dados só conhece o que está no token de login. Sem a claim `perfil`, uma regra de classe não consegue dizer "só operadores leem", e com `@authenticated('read')` qualquer pessoa logada (até um "sem acesso" de um app fechado) lê a tabela pela API. Por isso, hoje, a leitura `"api"` exige `ler: "todos"`.
+
+### Dynamic claims: o perfil dentro do token
+
+A base já vem com os dynamic claims **ligados**:
+
+- `rayfin/rayfin.yml`: `services.auth.dynamicClaims.enabled: true`;
+- `rayfin/functions/src/function_app.ts`: o provedor `udf.authClaims`, que roda a cada login e devolve `{ perfil }` com a mesma regra das funções (`crud.perfilDe`: segredo `ADMINS` → tabela Usuarios → `PERFIL_PADRAO`). Quem não tem acesso recebe `"nenhum"`.
+- `rayfin/auth/claims.generated.d.ts` e os `claims.contract.json` (em `rayfin/auth/` e `rayfin/functions/`): gerados pelo `npx rayfin up` a partir do retorno do provedor; não edite à mão. São eles que fazem `claims.perfil` existir nas regras das classes (um nome errado dá erro no `npm run verificar`).
+
+```
+ login ──► provedor udf.authClaims (lê ADMINS + Usuarios) ──► token com perfil="operador" ──► regras das classes usam claims.perfil
+```
+
+**Conferir:** depois do `npx rayfin up`, saia e entre de novo (a claim só entra num token novo) e abra F12 > Console. O app mostra `Claims do token: {..., perfil: "admin"} | perfil pelas funções: admin`. Os dois têm de ser iguais. Numa tela sua: `const claims = await lerClaims()` (`src/api/rayfin.js`).
+
+**Usar numa classe** (toda claim personalizada chega como texto):
+
+```typescript
+@authenticated('read', { policy: (claims) => claims.perfil.eq('admin').or(claims.perfil.eq('operador')) })
+```
+
+**Cuidados:**
+
+- o perfil do token só muda no próximo login ou na renovação do token: quem teve o perfil trocado na tela Usuários pode continuar com o antigo por um tempo. As funções sempre leem o perfil atual;
+- o provedor deixa cada login um pouco mais lento, e no cold start das funções pode dar `AUTH_CLAIMS_UNAVAILABLE` (espere e entre de novo);
+- o SQL dentro do provedor depende de um recurso que a plataforma libera à parte e "falha fechado": se não estiver ligado no seu tenant, **o login falha para todos** (`AUTH_CLAIMS_FAILED`);
+- até 8 claims; `role` e as claims padrão (`sub`, `email`...) são reservadas.
+
+**Desligar (se o login quebrar):** em `rayfin.yml`, `dynamicClaims.enabled: false`, e rode `npx rayfin up --exclude-services functions`. O app volta a funcionar só com os perfis pelas funções.
 
 ---
 
@@ -1405,6 +1434,8 @@ Na dúvida, rode `npx rayfin up`: ele publica tudo.
 | Login fora do portal não volta | A URL não está em `allowedRedirectUris` |
 | Janela de login não abre (bloqueada) | `entrar()` não foi chamado direto num clique |
 | Usuário não abre o app | Falta a permissão **Executar e interagir** no item |
+| Login falha com `AUTH_CLAIMS_FAILED` / `AUTH_CLAIMS_INVALID_OUTPUT` | O provedor de dynamic claims falhou (ou o SQL nele não está liberado no tenant). Desligue: `dynamicClaims.enabled: false` + `npx rayfin up --exclude-services functions` ([seção 12](#12-perfis-e-permissões)) |
+| `AUTH_CLAIMS_UNAVAILABLE` no login | Cold start das funções. Espere 1–2 min e entre de novo |
 | Ninguém é administrador | Rode `npx rayfin secret set ADMINS` (depois do primeiro `up`) |
 | "Seu usuário não tem acesso a este app" | Não cadastrado com `PERFIL_PADRAO = null`, cadastro inativo, ou perfil que saiu de `PERFIS`. Um admin cadastra ou corrige na tela Usuários |
 | 'O perfil "x" não tem permissão para esta ação' | O perfil não está em `ler`/`gravar` da tabela (ou em `exigirPerfil`). Ajuste `entidades.ts` se ele devia poder |
