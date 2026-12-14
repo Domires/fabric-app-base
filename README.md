@@ -1396,6 +1396,33 @@ const admins = segredoOpcional(ctx, "ADMINS");   // "" quando o segredo não foi
 
 ## 15. Rodar no seu computador
 
+### Dá para rodar sem publicar?
+
+**Sem Docker, não totalmente.** Login, banco e Storage só existem no Fabric, então o app precisa ter sido publicado **uma vez**. Depois disso, o dia a dia é local.
+
+| Comando | Precisa de um deploy antes? | O que roda no seu computador |
+| --- | --- | --- |
+| `npm run dev` (`rayfin dev`) | **Sim**, um `npx rayfin up --workspace "..."` | Site e host das funções. Login, banco e Storage são os do item publicado |
+| `npm test` / `npm run verificar` | Não | As regras do `crud.ts` e das suas funções num SQL emulado, e a checagem de tipos. Sem tela |
+| `npm run dev:frontend` | Na prática, sim | Só o site (Vite). Sem o `.env.local` que um deploy gera, não há login nem dados |
+| `npx rayfin dev --provider docker` | Não | Tudo, com o backend em contêineres. É **preview**: exige Docker e `RAYFIN_FEATURE_FLAGS=docker-local-dev`. A base não usa nem foi testada com ele |
+
+**O fluxo recomendado:**
+
+1. Publique **uma vez** num workspace de **desenvolvimento** (separado do de produção): `npx rayfin up --workspace "Apps Dev"`.
+2. Daí em diante, use `npm run dev`: telas mudam na hora no `localhost`, **sem publicar o site**.
+3. Para regras e funções, use `npm test` (sem publicar) e, quando quiser ver no app, `npx rayfin up functions deploy`.
+
+O que o `npm run dev` **ainda mexe no Fabric**, mesmo sem publicar o site:
+
+- aplica no item as mudanças de **tabelas** e de **pastas do Storage** ao iniciar (`--skip-db-apply` pula o banco);
+- os **dados** que você cria ou apaga são os **reais** daquele item;
+- as **funções** da base são as **publicadas** (o `ctx.sql` só funciona publicado; veja abaixo).
+
+> **Sem nenhum deploy antes, o `npm run dev` cria um item sozinho no "Meu workspace"**, ou seja, publica mesmo assim. Faça o primeiro `up` no workspace certo antes.
+
+### Como o `npm run dev` funciona
+
 ```
  npx rayfin up (primeira vez) ──► npm run dev ──► site local (Vite) ──► login, banco, Storage e funções PUBLICADOS
                                        │
