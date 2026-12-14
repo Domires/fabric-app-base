@@ -146,7 +146,7 @@ Como escolher para uma tabela nova:
 | Cache dos arquivos no navegador | `src/api/cache-arquivos.js` (usado por `arquivos.url` e `arquivos.enviar` em `rayfin.js`) |
 | Perfil no token (dynamic claims) | provedor `udf.authClaims` em `function_app.ts`; renovação do token em `src/api/perfil-token.js` |
 | Configuração do item | `rayfin/rayfin.yml` |
-| Testes sem deploy | `ferramentas/testar.mjs` (`npm test`) |
+| Testes sem deploy | `ferramentas/testar.mjs` (`npm test`) roda os arquivos de `ferramentas/testes/`: `base.mjs` (infraestrutura), `exemplos.mjs` (tabelas de exemplo) e os seus |
 
 ### Exemplos que já vêm prontos
 
@@ -200,6 +200,15 @@ cd meu-app
    ```
 4. Siga a [seção 3](#3-primeiro-deploy).
 
+**Começar sem as tabelas de exemplo** (`Categoria`, `Produto`, `Nota`):
+
+- apague as classes em `rayfin/data` e tire-as de `rayfin/data/schema.ts`;
+- tire as entradas delas de `ENTIDADES` (`entidades.ts`) e as telas de `src/telas.js`;
+- apague `ferramentas/testes/exemplos.mjs` (se esquecer, o `npm test` pula esse arquivo e avisa);
+- **não apague** `Usuario` nem `ferramentas/testes/base.mjs`.
+
+Ao trocar os perfis (`PERFIS`), as regras das tabelas de exemplo deixam de compilar: remova os exemplos junto.
+
 > **Nunca copie `rayfin/.deployments.json`.** Ele guarda qual item do Fabric é "este app". Se for junto, o deploy do projeto novo cai no item do projeto antigo.
 
 ### 2.2 Sem a base (para entender o que cada arquivo faz)
@@ -241,7 +250,7 @@ npm install --save-dev @microsoft/rayfin-cli typescript @types/node
    - escreva o seu `src/entidades.ts`.
 6. **Ligação do site com o Fabric**: copie `src/api/rayfin.js`, `src/api/dados.js`, `src/api/dados-nucleo.js`, `src/api/perfil-token.js` e `src/api/cache-arquivos.js` **(copie)**.
 7. **Telas**: `src/main.jsx`, `src/App.jsx`, `src/telas.js`, `src/components/CrudTela.jsx`, `src/components/Arquivo.jsx`, `src/estilo.css`.
-8. **Ferramentas de teste**: `ferramentas/testar.mjs` e `ferramentas/sql-emulado.mjs` **(copie)**. Depois faça o deploy ([seção 3](#3-primeiro-deploy)).
+8. **Ferramentas de teste**: `ferramentas/testar.mjs`, `ferramentas/sql-emulado.mjs` e `ferramentas/testes/base.mjs` **(copie)**; escreva os seus testes em `ferramentas/testes/`. Depois faça o deploy ([seção 3](#3-primeiro-deploy)).
 
 ---
 
@@ -317,15 +326,18 @@ Regras:
 
 - Um arquivo por tabela. A classe precisa de `@entity()` e de `export`.
 - Imports entre arquivos de `rayfin/` terminam em `.js` (ex.: `'./Cliente.js'`); sem isso a compilação falha com `TS2835`.
-- Nome de classe no **singular**. O Rayfin cria a tabela no **plural**:
+- Nome de classe no **singular**. O Rayfin cria a tabela no **plural** com as regras do **inglês** (biblioteca `pluralize`, em `EntityNameResolver.getPlural`). Na maioria dos nomes em português isso é só acrescentar "s", mas não em todos:
 
   | Classe | Tabela |
   | --- | --- |
   | `Cliente` | `Clientes` |
-  | `Pedido` | `Pedidos` |
   | `ItemPedido` | `ItemPedidos` |
+  | `Fornecedor` | `Fornecedors` |
+  | `Anotacao` | `Anotacaos` |
+  | `Pais`, `Mes` | `Pais`, `Mes` (terminados em "s" não mudam) |
+  | `Status` | `Statuses` (palavras do inglês seguem o inglês) |
 
-  Rode `npm test`: a primeira linha mostra os nomes reais.
+  Rode `npm test`: a primeira linha mostra os nomes reais. Use sempre esse nome em `tabela:` de `entidades.ts`.
 - Campo sem `optional: true` é `NOT NULL` no banco.
 - Todo `@text` precisa de `max`. Sem ele a coluna vira `NVARCHAR(MAX)` e a API de dados pode falhar depois do deploy.
 - Datas usam `@date()`, que vira `DATETIME2` no SQL Server (data e hora, sem fuso). Não guarde data em `@text`: no banco, no OneLake e no Power BI ela deixaria de ser uma data. Em `entidades.ts`, escolha o tipo `"data"` (só o dia) ou `"dataHora"` (dia e hora); veja a [seção 20](#20-tabela-de-tipos-cola).
@@ -417,7 +429,7 @@ export class Nota {
 
 Numa tabela gravada pela API: as colunas de controle são `created_date`, `updated_date` e a do `campoDono` (não há `created_by`); não use `unico` nem `dono` (o teste recusa); e a tabela não pode ser gravada pelas funções (`crudSalvar` responde 400).
 
-> O Rayfin faz o plural só acrescentando "s" (`Nota` → `Notas`, mas `Anotacao` → `Anotacaos`). Escolha nomes de classe que fiquem bem no plural assim; o `npm test` mostra os nomes reais na primeira linha.
+> O Rayfin faz o plural pelas regras do inglês (`Nota` → `Notas`, `Anotacao` → `Anotacaos`, `Pais` → `Pais`; veja a [seção 4](#4-criar-uma-tabela-nova-fluxo-completo)). Escolha nomes de classe que fiquem bem no plural assim; o `npm test` mostra os nomes reais na primeira linha.
 
 ### ④ A tela: `src/telas.js`
 
@@ -784,7 +796,7 @@ Use quando o CRUD genérico não basta: relatórios, JOIN, somas, regras com vá
         │
  ② rayfin/functions/src/function_app.ts   REGISTRA a função: udf.func("nome", ...)
         │
- ③ ferramentas/testar.mjs (opcional)   testa a lógica no SQL emulado
+ ③ ferramentas/testes/*.mjs (opcional)  testa a lógica no SQL emulado
         │
  ④ npx rayfin up                       publica (função NOVA exige o "up" completo)
         │
@@ -885,25 +897,22 @@ Nome da função:
 
 ### ③ Testar sem publicar (opcional, recomendado)
 
-Em `ferramentas/testar.mjs`:
+O `npm test` compila sozinho todos os `.ts` de `rayfin/functions/src` (menos o `function_app.ts`), então o `regras.ts` já entra no teste como `funcoes.regras`. Crie `ferramentas/testes/regras.mjs`:
 
-1. Acrescente o `regras.ts` na compilação. Na linha do `crud.ts`, logo depois de `path.join(raiz, "rayfin/functions/src/crud.ts"),`, ponha:
-   ```javascript
-   path.join(raiz, "rayfin/functions/src/regras.ts"),
-   ```
-2. Importe, logo abaixo da linha `const crud = await import(...)`:
-   ```javascript
-   const regras = await import(pathToFileURL(path.join(saida, "regras.js")).href);
-   ```
-3. Antes do `console.log` final, acrescente:
-   ```javascript
-   await teste("baixar estoque não deixa ficar negativo", async () => {
-     const p = await crud.salvar(ana(), "Produto", { Nome: "Clipe", Estoque: 5 });
-     assert.equal((await regras.baixarEstoque(ana(), p.id, 3)).Estoque, 2);
-     await erro(regras.baixarEstoque(ana(), p.id, 3), 409);
-     await erro(regras.baixarEstoque(ana(), p.id, 0), 400);
-   });
-   ```
+```javascript
+export default async function ({ assert, crud, funcoes, ctx, admin, erro, teste }) {
+  const { regras } = funcoes;                       // rayfin/functions/src/regras.ts
+  const edu = () => ctx("edu@empresa.com");         // quem chama
+
+  await teste("baixar estoque não deixa ficar negativo", async () => {
+    await crud.salvar(admin(), "Usuario", { Email: "edu@empresa.com", Perfil: "operador" });
+    const p = await crud.salvar(edu(), "Produto", { Nome: "Clipe", Estoque: 5 });
+    assert.equal((await regras.baixarEstoque(edu(), p.id, 3)).Estoque, 2);
+    await erro(regras.baixarEstoque(edu(), p.id, 3), 409);
+    await erro(regras.baixarEstoque(edu(), p.id, 0), 400);
+  });
+}
+```
 
 Rode `npm test`. Também rode `npm run verificar`, que confere os tipos de `function_app.ts`.
 
@@ -1423,19 +1432,39 @@ Só o site, sem o host local das funções: `npm run dev:frontend` (depois de um
 | Comando | O que confere |
 | --- | --- |
 | `npm run verificar` | Erros de tipo nas tabelas (`rayfin/`) e nas funções (`rayfin/functions/`) |
-| `npm test` | Acha as tabelas como o `rayfin up` acharia, cria um banco SQLite em memória com elas e roda as regras do `crud.ts` (e do `regras.ts`, se você incluiu). Confere a **coerência** entre as regras das classes e `entidades.ts`, e testa a camada `dados` (as duas vias) com um cliente falso da API de dados |
+| `npm test` | Acha as tabelas como o `rayfin up` acharia, cria um banco SQLite em memória com elas, compila as funções (`crud.ts`, `regras.ts`...) e roda os testes de `ferramentas/testes/`. Confere a **coerência** entre as regras das classes e `entidades.ts`, e testa a camada `dados` (as duas vias) com um cliente falso da API de dados |
 | `npm run build` | Se o site compila (antes, o `prebuild` atualiza o `.env.local` com `rayfin env`) |
 | `npx rayfin up --dry-run` | Mostra o que o deploy faria, sem compilar, criar item ou publicar |
 
-Para acrescentar um teste em `ferramentas/testar.mjs`, use o molde:
+Como os testes estão organizados:
+
+| Arquivo | O que testa | Num app novo |
+| --- | --- | --- |
+| `ferramentas/testar.mjs` | Prepara tudo: compila, cria o SQL emulado, os auxiliares, e roda os arquivos abaixo em ordem alfabética | Não mexa |
+| `ferramentas/testes/base.mjs` | Infraestrutura: coerência das classes com `entidades.ts`, envelope das respostas, perfil do token, cache de arquivos | **Mantenha** |
+| `ferramentas/testes/exemplos.mjs` | O `crud.ts` e a camada `dados` usando `Categoria`, `Produto`, `Nota` e os perfis `operador`/`leitor` | Apague ao remover os exemplos (sem eles, o arquivo é pulado com um aviso) |
+| `ferramentas/testes/<seu-app>.mjs` | As suas tabelas e funções | Crie |
+
+Molde de um arquivo de testes (`ferramentas/testes/clientes.mjs`):
 
 ```javascript
-await teste("descrição do que deve acontecer", async () => {
-  const novo = await crud.salvar(ana(), "Cliente", { Nome: "Teste" });  // ana()/bia() = operadoras; leo() = não cadastrado (leitor); admin()
-  assert.equal(novo.Ativo, true);                                       // confere um valor
-  await erro(crud.salvar(ana(), "Cliente", {}), 400);                   // confere que dá erro 400
-});
+export default async function ({ assert, crud, funcoes, ctx, admin, erro, teste }) {
+  const ana = () => ctx("ana.clientes@empresa.com");   // quem chama (e-mail)
+  const leo = () => ctx("leo.clientes@empresa.com");   // não cadastrado: recebe o PERFIL_PADRAO
+
+  await teste("operador cadastra cliente; leitor não grava", async () => {
+    await crud.salvar(admin(), "Usuario", { Email: "ana.clientes@empresa.com", Perfil: "operador" });
+    const novo = await crud.salvar(ana(), "Cliente", { Nome: "Teste" });
+    assert.equal(novo.Ativo, true);                         // confere um valor
+    await erro(crud.salvar(ana(), "Cliente", {}), 400);     // confere que dá erro 400
+    await erro(crud.salvar(leo(), "Cliente", { Nome: "X" }), 403);
+  });
+}
 ```
+
+- O que cada arquivo recebe: `assert`, `crud`, `funcoes` (todos os módulos de `rayfin/functions/src`: `funcoes.regras`...), `ENTIDADES`, `PERFIS`, `ctx(email)`, `admin()` (está no `ADMINS` do teste), `erro(promessa, status)`, `teste(nome, fn)`, `pular(motivo)`, `criarDados`, `clienteFalso` e `ErroApiFalso` (para testar a camada `dados` sem a API de verdade).
+- Todos os arquivos usam o **mesmo banco emulado**, na ordem alfabética. Use e-mails próprios em cada arquivo para não colidir com cadastros de outro (a tabela Usuarios não aceita e-mail repetido).
+- Teste também o **acesso negado** (403), não só o caminho feliz.
 
 O que **não** dá para testar sem publicar: login, Storage, a chamada real das funções com `ctx.sql` e a API de dados de verdade (as regras das classes rodando no Fabric). Teste esses publicados, pela App URL ou com `npm run dev`.
 
@@ -1479,6 +1508,7 @@ Na dúvida, rode `npx rayfin up`: ele publica tudo.
 | Erro | Causa e solução |
 | --- | --- |
 | `No entity classes found` | Faltou `export` ou `@entity()` na classe, ou `rayfin/tsconfig.json` sem `"experimentalDecorators": false`. Rode `npm test` para ver as tabelas encontradas |
+| `npm test` quebra depois de trocar os perfis ou remover os exemplos | Os testes das tabelas de exemplo ficam em `ferramentas/testes/exemplos.mjs`: apague esse arquivo e escreva os seus ([seção 16](#16-testar-sem-publicar)) |
 | `TS2835` ao compilar `rayfin/` | Import relativo sem `.js` (ex.: `'./Cliente'` → `'./Cliente.js'`) |
 | `npm install` avisa `EBADENGINE` ou o CLI recusa a versão do Node | Use o Node 24 (veja a [seção 0](#0-requisitos-e-versões)) |
 | npm 12 avisa `install-scripts ... blocked` | Um pacote novo precisa rodar script de instalação. Confira com `npm install-scripts ls` e aprove com `npm install-scripts approve <pacote>` |
