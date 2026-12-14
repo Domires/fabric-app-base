@@ -110,7 +110,7 @@ Três regras para guardar:
 | --- | --- | --- |
 | Caminho | tela → função (`crud.ts`) → `ctx.sql` → banco | tela → `client.data.X` → banco |
 | Quem protege | `crud.ts`, com as regras de `entidades.ts` | A regra da **classe** (`@authenticated` em `rayfin/data`) |
-| Conhece os perfis da base? | Sim, o atual (lê o banco a cada chamada) | Sim, pela claim `perfil` do token ([dynamic claims](#dynamic-claims-o-perfil-dentro-do-token)), atualizada pelo app em até 5 min quando o perfil muda ([detalhes](#troca-de-perfil-e-o-token)) |
+| Conhece os perfis da base? | Sim, o atual (lê o banco a cada chamada) | Sim, pela claim `perfil` do token ([dynamic claims](#dynamic-claims-o-perfil-dentro-do-token)), atualizada quando a pessoa abre ou recarrega a página ([detalhes](#troca-de-perfil-e-o-token)) |
 | Regras de negócio, campo único, auditoria confiável (`created_by`) | Sim | Não: só tipo, tamanho, obrigatório e a regra de dono da classe |
 | Velocidade | Uma etapa a mais (host de funções) | Direto |
 | Funciona no `npm run dev`? | Só chamando as funções publicadas | Sim |
@@ -1255,10 +1255,10 @@ A base já vem com os dynamic claims **ligados**:
 
 #### Troca de perfil e o token
 
-O perfil entra no token no login, e o token vale **até 24 horas**. Para uma troca de perfil feita na tela Usuários (ou desativar o cadastro, ou mudar o `ADMINS`) não esperar esse tempo, o app renova o token sozinho:
+O perfil entra no token no login, e o token vale **até 24 horas**. Para uma troca de perfil feita na tela Usuários (ou desativar o cadastro, ou mudar o `ADMINS`) não esperar esse tempo, o app renova o token quando a pessoa **abre ou recarrega a página** (F5):
 
 ```
- App.jsx, ao abrir, a cada 5 min e ao voltar para a aba
+ App.jsx, ao abrir ou recarregar a página
    │
  chamar("contexto") ──► perfil atual (as funções leem o banco)
    │
@@ -1270,13 +1270,13 @@ O perfil entra no token no login, e o token vale **até 24 horas**. Para uma tro
 ```
 
 - O código: `alinharPerfilDoToken` em `src/api/perfil-token.js` (o teste "perfil do token" do `npm test` cobre os casos) e a conferência em `src/App.jsx`.
-- O intervalo é `CONFERIR_PERFIL_MINUTOS` no topo de `App.jsx` (padrão 5; `0` desliga). Cada conferência é uma chamada à função `contexto`; a renovação só acontece quando o perfil mudou.
-- Para a mudança valer **na hora** para alguém, peça para a pessoa sair e entrar de novo, ou só trocar de aba e voltar.
+- **Não gasta capacidade a mais**: a conferência aproveita a chamada à função `contexto` que o app já faz ao abrir (para montar o menu). Nada roda em segundo plano. A renovação (que roda o provedor de claims, uma função) só acontece quando o perfil mudou.
+- Quem fica com o app aberto sem recarregar mantém o perfil antigo até recarregar a página ou o token ser renovado sozinho perto de vencer (até 24 h). Para a mudança valer na hora, peça para a pessoa recarregar a página (F5).
 
 > ⚠️ **Limite: tirar acesso pela API não é instantâneo contra quem age de propósito.** A renovação acima roda **no navegador** da própria pessoa. Quem copiar o token antigo e chamar a API de dados por fora (sem o app) continua com o perfil antigo **até o token vencer (até 24 h)**. Não existe como encurtar a validade do token (o `rayfin.yml` só configura a do *refresh token*) nem como um admin derrubar a sessão de outra pessoa (`signOutAll()` só derruba as sessões de quem chama).
 >
-> - **Ganhar** acesso (promoção): resolvido, vale em até 5 min.
-> - **Perder** acesso (rebaixamento, desativação): vale em até 5 min no app; contra uso proposital da API por fora, até 24 h.
+> - **Ganhar** acesso (promoção): vale quando a pessoa recarrega a página.
+> - **Perder** acesso (rebaixamento, desativação): vale quando a pessoa recarrega a página; com o app aberto sem recarregar, ou contra uso proposital da API por fora, até 24 h.
 > - **Gravação** e tabelas com leitura `"funcao"`: valem **na hora** sempre, porque as funções leem o banco a cada chamada.
 >
 > Tabela em que perder o acesso tem de valer na hora em qualquer caso (salários, dados pessoais): use leitura `"funcao"`.
@@ -1473,7 +1473,7 @@ Na dúvida, rode `npx rayfin up`: ele publica tudo.
 | Login fora do portal não volta | A URL não está em `allowedRedirectUris` |
 | Janela de login não abre (bloqueada) | `entrar()` não foi chamado direto num clique |
 | Usuário não abre o app | Falta a permissão **Executar e interagir** no item |
-| Troquei o perfil de alguém e a pessoa ainda vê (ou ainda não vê) uma tabela | Tabela lida pela API com `claims.perfil`: o app renova o token em até 5 min (ou quando a pessoa volta para a aba). Para valer na hora, peça para ela sair e entrar de novo ([troca de perfil e o token](#troca-de-perfil-e-o-token)) |
+| Troquei o perfil de alguém e a pessoa ainda vê (ou ainda não vê) uma tabela | Tabela lida pela API com `claims.perfil`: o app renova o token quando a pessoa abre ou recarrega a página. Peça para ela recarregar (F5) ([troca de perfil e o token](#troca-de-perfil-e-o-token)) |
 | Tela de uma tabela lida pela API vem vazia, sem erro | A regra da classe barrou a leitura: perfil do token fora da regra, token antigo (saia e entre de novo) ou dynamic claims desligados |
 | Login falha com `AUTH_CLAIMS_FAILED` / `AUTH_CLAIMS_INVALID_OUTPUT` | O provedor de dynamic claims falhou (ou o SQL nele não está liberado no tenant). Desligue: `dynamicClaims.enabled: false` + `npx rayfin up --exclude-services functions` ([seção 12](#12-perfis-e-permissões)) |
 | `AUTH_CLAIMS_UNAVAILABLE` no login | Cold start das funções. Espere 1–2 min e entre de novo |

@@ -1,13 +1,9 @@
 // Estrutura do app: login do Fabric, cabeçalho com menu (só as telas que o perfil pode ver) e a tela escolhida.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { dados } from "./api/dados";
 import { alinharPerfilDoToken, chamar, entrar, estaLogado, sair } from "./api/rayfin";
 import CrudTela from "./components/CrudTela";
 import { podeVer, TELAS } from "./telas";
-
-// De quanto em quanto tempo o app confere se o perfil mudou (também confere ao voltar para a aba).
-// Se mudou, atualiza o menu e renova o token, para a API de dados ver o perfil novo. 0 = não confere.
-const CONFERIR_PERFIL_MINUTOS = 5;
 
 export default function App() {
   const [estado, setEstado] = useState("carregando"); // carregando | entrar | pronto | erro
@@ -15,27 +11,18 @@ export default function App() {
   const [erro, setErro] = useState("");
   const [telaId, setTelaId] = useState(TELAS[0].id);
 
-  const perfilNaTela = useRef(undefined);
-
-  // Perfil atual (lido do banco pelas funções) e token com o mesmo perfil (dynamic claims).
-  async function carregarUsuario() {
-    const eu = await chamar("contexto");
-    const token = await alinharPerfilDoToken(eu.perfil);
-    if (token.renovado) console.info("Perfil mudou: token renovado. Claims:", token.claims);
-    else if (token.aviso) console.warn("Não deu para renovar o token com o perfil novo:", token.aviso);
-    if (eu.avisoClaims && !token.renovado) console.warn("Token sem a claim perfil:", eu.avisoClaims);
-    if (eu.perfil !== perfilNaTela.current) {
-      perfilNaTela.current = eu.perfil;
-      dados.configurar(eu.acessos); // como cada tabela é lida e gravada (função ou API de dados)
-      setUsuario(eu);
-    }
-  }
-
   async function iniciarSessao() {
     try {
       if (!(await estaLogado())) return setEstado("entrar");
-      perfilNaTela.current = undefined;
-      await carregarUsuario();
+      const eu = await chamar("contexto"); // perfil atual: as funções leem o banco
+      // Dynamic claims: se o perfil mudou desde o login, renova o token para a API de dados ver o novo.
+      // Só confere aqui (ao abrir ou recarregar a página), aproveitando a chamada acima: nada roda em segundo plano.
+      const token = await alinharPerfilDoToken(eu.perfil);
+      if (token.renovado) console.info("Perfil mudou: token renovado. Claims:", token.claims);
+      else if (token.aviso) console.warn("Não deu para renovar o token com o perfil novo:", token.aviso);
+      if (eu.avisoClaims && !token.renovado) console.warn("Token sem a claim perfil:", eu.avisoClaims);
+      dados.configurar(eu.acessos); // como cada tabela é lida e gravada (função ou API de dados)
+      setUsuario(eu);
       setEstado("pronto");
     } catch (e) {
       setErro(e.message);
@@ -46,18 +33,6 @@ export default function App() {
   useEffect(() => {
     iniciarSessao();
   }, []);
-
-  // confere o perfil de tempos em tempos e ao voltar para a aba (falhas aqui são ignoradas)
-  useEffect(() => {
-    if (estado !== "pronto" || !CONFERIR_PERFIL_MINUTOS) return;
-    const conferir = () => document.visibilityState === "visible" && carregarUsuario().catch(() => {});
-    const timer = setInterval(conferir, CONFERIR_PERFIL_MINUTOS * 60_000);
-    document.addEventListener("visibilitychange", conferir);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", conferir);
-    };
-  }, [estado]);
 
   async function clicarEntrar() {
     setErro("");
