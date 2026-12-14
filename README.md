@@ -143,6 +143,7 @@ Como escolher para uma tabela nova:
 | Site (React) | `src/App.jsx`, `src/telas.js` (telas), `src/components/CrudTela.jsx` (tela genérica) |
 | Ler e gravar nas telas | `src/api/dados.js` (`dados.listar`, `obter`, `salvar`, `excluir`) |
 | Ligação do site com o Fabric | `src/api/rayfin.js` (`entrar`, `sair`, `chamar`, `arquivos`) |
+| Cache dos arquivos no navegador | `src/api/cache-arquivos.js` (usado por `arquivos.url` e `arquivos.enviar` em `rayfin.js`) |
 | Perfil no token (dynamic claims) | provedor `udf.authClaims` em `function_app.ts`; renovação do token em `src/api/perfil-token.js` |
 | Configuração do item | `rayfin/rayfin.yml` |
 | Testes sem deploy | `ferramentas/testar.mjs` (`npm test`) |
@@ -238,7 +239,7 @@ npm install --save-dev @microsoft/rayfin-cli typescript @types/node
    - crie `rayfin/functions/package.json`, `tsconfig.json`, `host.json` **(copie)** e rode `npm --prefix rayfin/functions install` (ou use `npx rayfin functions init`, que gera a estrutura oficial);
    - copie `src/crud.ts` e `src/function_app.ts`;
    - escreva o seu `src/entidades.ts`.
-6. **Ligação do site com o Fabric**: copie `src/api/rayfin.js`, `src/api/dados.js`, `src/api/dados-nucleo.js` e `src/api/perfil-token.js` **(copie)**.
+6. **Ligação do site com o Fabric**: copie `src/api/rayfin.js`, `src/api/dados.js`, `src/api/dados-nucleo.js`, `src/api/perfil-token.js` e `src/api/cache-arquivos.js` **(copie)**.
 7. **Telas**: `src/main.jsx`, `src/App.jsx`, `src/telas.js`, `src/components/CrudTela.jsx`, `src/components/Arquivo.jsx`, `src/estilo.css`.
 8. **Ferramentas de teste**: `ferramentas/testar.mjs` e `ferramentas/sql-emulado.mjs` **(copie)**. Depois faça o deploy ([seção 3](#3-primeiro-deploy)).
 
@@ -1012,7 +1013,9 @@ O `App.jsx` já mostra o `componente` quando a tela tem um. A tela recebe a prop
  dados.salvar("Produto", { id, Foto: ref }) ──► banco guarda SÓ o texto da referência
 
  MOSTRAR
- registro.Foto ("fabric://...") ──► arquivos.url(ref) ──► baixa do Storage ──► "blob:..." ──► <img src> / link
+ registro.Foto ("fabric://...") ──► arquivos.url(ref) ──► está no cache do navegador? ──sim──► "blob:..." ──► <img src> / link
+                                                                │ não
+                                                       baixa do Storage e guarda no cache
                                     (componentes prontos: <Imagem valor={ref}/> e <LinkArquivo valor={ref}/>)
 ```
 
@@ -1043,6 +1046,14 @@ Publique com `npx rayfin up`. O formulário genérico já envia, mostra e remove
 - se o envio der certo mas a gravação falhar (ex.: nome repetido, que só o servidor confere), o arquivo já enviado fica guardado no formulário: corrigir e salvar de novo **não envia outra vez**. Só se a pessoa cancelar nesse ponto o arquivo fica sem registro.
 
 O limite de 25 MB é conferido ao escolher (`arquivos.tamanhoMaximo`, igual ao `maxSize` de `rayfin/storage/Arquivos.ts`).
+
+**Cache dos arquivos no navegador** (`src/api/cache-arquivos.js`): cada arquivo é baixado do Storage **uma vez só**. Depois fica guardado no navegador (Cache API) e aparece na hora, mesmo depois de recarregar a página e em outras abas do app. O arquivo que você acabou de enviar já entra no cache.
+
+- É seguro guardar "para sempre" porque um arquivo nunca muda: o caminho tem um uuid e a pasta não libera `update`. **Se um dia liberar `update` em `Arquivos.ts`, revise o cache**, senão a tela pode mostrar a versão antiga.
+- Limite de **200 MB** (`limiteBytes` em `criarCacheArquivos`); passando dele, descarta os arquivos usados há mais tempo.
+- **Sair** (`sair()`) apaga o cache, para não deixar arquivos do app num computador compartilhado. Quem só fecha o navegador sem sair deixa os arquivos guardados naquele computador.
+- Quem perdeu o acesso ao app ainda consegue ver, **naquele computador**, arquivos que já tinha aberto, até sair ou o cache descartar. Os arquivos novos continuam protegidos pelo Storage.
+- Navegador sem Cache API: o app funciona igual, só sem o cache.
 
 **Por que o envio demora alguns segundos mesmo com arquivo pequeno:** o SDK faz 4 etapas (pede a sessão, espera a URL de envio, manda os bytes direto ao OneLake, confirma e espera concluir), consultando o status em intervalos de 0,5 s, 1 s, 2 s, 4 s... Esse tempo fixo é da plataforma e não é configurável.
 

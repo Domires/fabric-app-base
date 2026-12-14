@@ -8,6 +8,7 @@ import { dataService } from "@microsoft/rayfin-data";
 import { functionsService } from "@microsoft/rayfin-functions";
 import { resolveRayfinFunctionsBaseUrl } from "@microsoft/rayfin-local-dev";
 import { storageService } from "@microsoft/rayfin-storage";
+import { criarCacheArquivos } from "./cache-arquivos.js";
 import { alinharPerfilDoToken as alinharPerfil } from "./perfil-token.js";
 
 export class ErroApi extends Error {
@@ -92,6 +93,7 @@ export function entrar() {
 }
 
 export async function sair() {
+  await cacheArquivos.limpar(); // não deixa arquivos do app no computador
   const { client } = await iniciar();
   await client.auth.signOut().catch(() => {});
   window.location.reload();
@@ -148,7 +150,8 @@ const limparNome = (n) =>
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^\w.-]+/g, "_")
     .slice(-100);
-const urls = new Map();
+const urls = new Map(); // referência -> endereço blob: (na memória da aba)
+const cacheArquivos = criarCacheArquivos(); // no navegador: sobrevive à recarga (src/api/cache-arquivos.js)
 
 export const arquivos = {
   /** Tamanho máximo de um arquivo, igual ao maxSize de rayfin/storage/Arquivos.ts. */
@@ -160,18 +163,28 @@ export const arquivos = {
     const { client } = await iniciar();
     const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}__${limparNome(arquivo.name)}`;
     await client.storage.arquivos.upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" });
+    cacheArquivos.guardar(caminho, arquivo); // mostrar logo depois não baixa de novo
     return PREFIXO + caminho;
   },
 
-  /** Converte a referência num endereço local (blob:) para <img src> ou link. */
+  /**
+   * Converte a referência num endereço local (blob:) para <img src> ou link.
+   * Procura na memória da aba, depois no cache do navegador; só baixa do Storage se não achar.
+   */
   url(ref) {
     if (!String(ref || "").startsWith(PREFIXO)) return Promise.resolve(ref || null);
     if (!urls.has(ref)) {
       const p = (async () => {
-        const { client } = await iniciar();
-        const r = await client.storage.arquivos.download(ref.slice(PREFIXO.length));
-        const blob = await new Response(r.stream).blob();
-        return URL.createObjectURL(r.contentType ? new Blob([blob], { type: r.contentType }) : blob);
+        const caminho = ref.slice(PREFIXO.length);
+        let blob = await cacheArquivos.ler(caminho);
+        if (!blob) {
+          const { client } = await iniciar();
+          const r = await client.storage.arquivos.download(caminho);
+          blob = await new Response(r.stream).blob();
+          if (r.contentType) blob = new Blob([blob], { type: r.contentType });
+          cacheArquivos.guardar(caminho, blob);
+        }
+        return URL.createObjectURL(blob);
       })();
       p.catch(() => urls.delete(ref));
       urls.set(ref, p);

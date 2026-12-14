@@ -22,6 +22,7 @@ const crud = await import(pathToFileURL(path.join(saida, "crud.js")).href);
 const { ENTIDADES, vias } = await import(pathToFileURL(path.join(saida, "entidades.js")).href);
 const { criarDados } = await import(pathToFileURL(path.join(raiz, "src/api/dados-nucleo.js")).href);
 const { alinharPerfilDoToken } = await import(pathToFileURL(path.join(raiz, "src/api/perfil-token.js")).href);
+const { criarCacheArquivos } = await import(pathToFileURL(path.join(raiz, "src/api/cache-arquivos.js")).href);
 const sql = await criarSqlEmulado(raiz);
 console.log(`Tabelas: ${sql.tabelas.join(", ")}`);
 
@@ -396,6 +397,56 @@ await teste("perfil do token: renova quando o perfil mudou; não mexe quando igu
   a = authFalso("operador", "leitor", { falha: "AUTH_CLAIMS_UNAVAILABLE" }); // cold start: tenta de novo na próxima conferência
   r = await alinharPerfilDoToken(a, "leitor");
   assert.deepEqual([r.renovado, r.aviso, r.claims.perfil], [false, "AUTH_CLAIMS_UNAVAILABLE", "operador"]);
+});
+
+// ---------- cache dos arquivos no navegador (src/api/cache-arquivos.js) com Cache API e localStorage falsos ----------
+
+await teste("cache de arquivos: guarda, lê, descarta os mais antigos acima do limite e limpa ao sair", async () => {
+  const caixas = new Map();
+  const caches = {
+    open: async (nome) => {
+      if (!caixas.has(nome)) caixas.set(nome, new Map());
+      const m = caixas.get(nome);
+      return {
+        match: async (k) => (m.has(k) ? m.get(k).clone() : undefined),
+        put: async (k, r) => void m.set(k, r),
+        delete: async (k) => m.delete(k),
+      };
+    },
+    delete: async (nome) => caixas.delete(nome),
+  };
+  const dados = new Map();
+  const indice = { getItem: (k) => dados.get(k) ?? null, setItem: (k, v) => dados.set(k, v), removeItem: (k) => dados.delete(k) };
+  const cache = criarCacheArquivos({ caches, indice, limiteBytes: 10 });
+  const arq = (txt, type = "image/png") => new Blob([txt], { type });
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  assert.equal(await cache.ler("2026-12/a.png"), null);
+  await cache.guardar("2026-12/a.png", arq("aaaa"));
+  const lido = await cache.ler("2026-12/a.png");
+  assert.equal(await lido.text(), "aaaa");
+  assert.equal(lido.type, "image/png"); // o tipo volta junto (para <img> e para o nome no download)
+
+  await espera(5);
+  await cache.guardar("2026-12/b.png", arq("bbbb"));
+  await espera(5);
+  await cache.ler("2026-12/a.png"); // "a" foi usado agora: "b" passa a ser o mais antigo
+  await espera(5);
+  await cache.guardar("2026-12/c.png", arq("cccc")); // 12 bytes > limite 10: descarta o usado há mais tempo
+  assert.equal(await cache.ler("2026-12/b.png"), null);
+  assert.ok(await cache.ler("2026-12/a.png"));
+  assert.ok(await cache.ler("2026-12/c.png"));
+
+  await cache.guardar("2026-12/grande.pdf", arq("x".repeat(11), "application/pdf")); // maior que o limite: não guarda
+  assert.equal(await cache.ler("2026-12/grande.pdf"), null);
+
+  await cache.limpar();
+  assert.equal(await cache.ler("2026-12/a.png"), null);
+  assert.equal(dados.size, 0);
+
+  const semCacheApi = criarCacheArquivos({ caches: undefined, indice }); // navegador sem Cache API: não quebra
+  await semCacheApi.guardar("x.png", arq("x"));
+  assert.equal(await semCacheApi.ler("x.png"), null);
 });
 
 console.log(`\n${n} testes passaram.`);
