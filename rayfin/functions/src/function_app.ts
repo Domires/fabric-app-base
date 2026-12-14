@@ -13,25 +13,48 @@ const udf = new UserDataFunctions();
 
 // Claims do token de quem chamou. Com o provedor de dynamic claims declarado, ctx.getClaims() exige a claim
 // "perfil" e lança erro quando ela falta (token anterior ao deploy, ou a plataforma não emitiu a claim).
-// As funções não dependem dela, então caem para a leitura direta do token (o host já validou a assinatura).
-function lerClaimsDoToken(ctx: Ctx): Record<string, unknown> {
+// As funções não dependem dela: nesse caso leem o token direto (o host já validou a assinatura) e
+// guardam o motivo em "avisoClaims", que a função "contexto" devolve ao navegador.
+function lerClaimsDoToken(ctx: Ctx): { claims: Record<string, unknown>; avisoClaims?: string } {
   try {
-    return ctx.getClaims() as unknown as Record<string, unknown>;
+    return { claims: ctx.getClaims() as unknown as Record<string, unknown> };
   } catch (e) {
-    console.warn("dynamic claims: token sem a claim esperada; lendo o token direto.", (e as Error)?.message);
-    const parte = String(ctx.accessToken || "").split(".")[1] || "";
-    return JSON.parse(Buffer.from(parte, "base64url").toString("utf8") || "{}");
+    const avisoClaims = String((e as Error)?.message || e);
+    console.warn("dynamic claims:", avisoClaims);
+    return { claims: decodificarToken(ctx.accessToken), avisoClaims };
   }
 }
 
-function contexto(ctx: Ctx): crud.Contexto {
-  const claims = lerClaimsDoToken(ctx);
+// Mesmo desembrulho do SDK: no token FMI as claims vêm em xms_attr.<emissor>.rfn_<nome> (ou dc_<nome>).
+function decodificarToken(token: string | undefined): Record<string, unknown> {
+  const parte = String(token || "").split(".")[1];
+  if (!parte) return {};
+  const payload = JSON.parse(Buffer.from(parte, "base64url").toString("utf8")) as Record<string, unknown>;
+  const claims: Record<string, unknown> = { ...payload };
+  const attr = payload.xms_attr;
+  if (attr && typeof attr === "object") {
+    for (const grupo of Object.values(attr as Record<string, unknown>)) {
+      if (!grupo || typeof grupo !== "object") continue;
+      for (const [nome, valor] of Object.entries(grupo as Record<string, unknown>)) {
+        const m = /^(?:rfn_|dc_)(.+)$/.exec(nome);
+        if (m && claims[m[1]] === undefined) claims[m[1]] = valor;
+      }
+    }
+  }
+  for (const [nome, valor] of Object.entries(payload)) {
+    if (nome.startsWith("dc_") && claims[nome.slice(3)] === undefined) claims[nome.slice(3)] = valor;
+  }
+  return claims;
+}
+
+function contexto(ctx: Ctx): crud.Contexto & { avisoClaims?: string } {
+  const { claims, avisoClaims } = lerClaimsDoToken(ctx);
   const email = String(claims.email || "").trim().toLowerCase();
   if (!email) throw new crud.ErroApp(401, "Não foi possível identificar o usuário logado.");
   // Segredo ADMINS: e-mails dos administradores separados por ";" (npx rayfin secret set ADMINS).
   // Opcional: sem ele, os administradores vêm só da tabela de usuários.
   const admins = segredoOpcional(ctx, "ADMINS");
-  return { sql: ctx.sql, email, admins: admins.toLowerCase().split(/[;,\s]+/).filter(Boolean) };
+  return { sql: ctx.sql, email, admins: admins.toLowerCase().split(/[;,\s]+/).filter(Boolean), avisoClaims };
 }
 
 // Lê um segredo por ctx.Secrets sem falhar quando ele ainda não foi criado.
@@ -45,7 +68,11 @@ function segredoOpcional(ctx: Ctx, nome: string): string {
 // quem está logado e o que pode: { email, perfil, isAdmin, perfis, acessos: { Entidade: { ler, gravar, dono } } }
 udf.func(
   "contexto",
-  async (dados: string, ctx: Ctx): Promise<string> => crud.executar(async () => crud.quemSou(contexto(ctx))),
+  async (dados: string, ctx: Ctx): Promise<string> =>
+    crud.executar(async () => {
+      const c = contexto(ctx);
+      return { ...(await crud.quemSou(c)), avisoClaims: c.avisoClaims ?? null };
+    }),
   [],
 );
 

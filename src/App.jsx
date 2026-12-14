@@ -16,7 +16,7 @@ export default function App() {
       if (!(await estaLogado())) return setEstado("entrar");
       const eu = await chamar("contexto");
       // dynamic claims: o perfil do token deve ser igual ao das funções (F12 > Console)
-      lerClaims().then((claims) => console.info("Claims do token:", claims, "| perfil pelas funções:", eu.perfil));
+      lerClaims().then((claims) => console.info("Claims do token:", claims, "| perfil pelas funções:", eu.perfil, "| aviso:", eu.avisoClaims));
       dados.configurar(eu.acessos); // como cada tabela é lida e gravada (função ou API de dados)
       setUsuario(eu);
       setEstado("pronto");
