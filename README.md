@@ -110,7 +110,7 @@ Três regras para guardar:
 | --- | --- | --- |
 | Caminho | tela → função (`crud.ts`) → `ctx.sql` → banco | tela → `client.data.X` → banco |
 | Quem protege | `crud.ts`, com as regras de `entidades.ts` | A regra da **classe** (`@authenticated` em `rayfin/data`) |
-| Conhece os perfis da base? | Sim | **Não** (o perfil não vai no token de login) |
+| Conhece os perfis da base? | Sim, o atual (lê o banco a cada chamada) | Sim, pela claim `perfil` do token ([dynamic claims](#dynamic-claims-o-perfil-dentro-do-token)), mas com **até 24 h de atraso** quando o perfil muda |
 | Regras de negócio, campo único, auditoria confiável (`created_by`) | Sim | Não: só tipo, tamanho, obrigatório e a regra de dono da classe |
 | Velocidade | Uma etapa a mais (host de funções) | Direto |
 | Funciona no `npm run dev`? | Só chamando as funções publicadas | Sim |
@@ -120,13 +120,13 @@ Como cada tabela da base usa:
 | Tabela | Leitura | Gravação | Por quê |
 | --- | --- | --- | --- |
 | `Categoria` | API | Função | Todos leem; só admin grava, com nome único |
-| `Produto` | API | Função | Todos leem; gravação com regras (lista fixa, dono, auditoria) |
-| `Usuario` | Função | Função | Só admin lê, e a API de dados não sabe quem é admin |
+| `Produto` | API | Função | Só admin e operador leem (claim `perfil` na classe); gravação com regras (lista fixa, dono, auditoria) |
+| `Usuario` | Função | Função | Só admin lê. Fica na função de propósito: se os dynamic claims forem desligados, o admin continua gerenciando os usuários |
 | `Nota` | API | API | "Cada um com o seu": a classe só deixa cada pessoa ver e mexer nas próprias |
 
 Como escolher para uma tabela nova:
 
-- **Leitura pela API** quando **todos** podem ler (`ler: "todos"`). Se a leitura é só de alguns perfis, leia pela função.
+- **Leitura pela API** quando todos podem ler (`ler: "todos"`) ou, com os dynamic claims ligados, quando só alguns perfis leem (`ler: ["operador"]` + regra `claims.perfil` na classe, como o `Produto`). Prefira a função quando uma troca de perfil precisa valer na hora (veja o atraso de até 24 h abaixo).
 - **Gravação pela API** só quando a única regra é "cada um mexe no que é seu" e não há regra de negócio. Em qualquer outro caso, grave pela função.
 - O `npm test` confere que as classes batem com `entidades.ts` (teste "coerência"). Ele falha, por exemplo, se uma tabela gravada por função tiver na classe uma regra que libere gravação direta pela API, o que pularia as validações do `crud.ts`.
 
@@ -153,7 +153,7 @@ Perfis que vêm configurados: `admin`, `operador` e `leitor` (quem não está ca
 | Tabela | Quem lê | Quem grava | Mostra como fazer |
 | --- | --- | --- | --- |
 | `Categoria` | Todos | Só `admin` | Cadastro simples e campo único |
-| `Produto` | Todos | `operador` cria; altera e exclui só quem criou (ou um `admin`) | Texto, número, inteiro, data, lista fixa, sim/não, relação, foto e anexo |
+| `Produto` | `admin` e `operador` (pela API, com a claim `perfil`) | `operador` cria; altera e exclui só quem criou (ou um `admin`) | Texto, número, inteiro, data, lista fixa, sim/não, relação, foto e anexo |
 | `Usuario` | Só `admin` | Só `admin` | Cadastro de perfis e data e hora (coluna "Alterado em") |
 | `Nota` | Cada um as suas | Cada um as suas | Tabela pessoal lida e gravada direto pela API de dados |
 
@@ -1146,6 +1146,7 @@ export const PERFIL_PADRAO: Perfil | null = "leitor";              // não cadas
 // entidades.ts
 Cliente: { tabela: "Clientes", ler: "todos", gravar: ["operador"], ... }               // todos veem; operador mexe
 Salario: { tabela: "Salarios", ler: ["admin"], gravar: ["admin"], ... }                 // só admin vê e mexe
+Produto: { tabela: "Produtos", leitura: "api", ler: ["operador"], ... }               // admin e operador leem pela API (claim perfil)
 Pedido:  { tabela: "Pedidos",  ler: "todos", gravar: ["operador"], dono: true, ... }    // operador mexe só no que criou
 Ajuda:   { tabela: "Ajudas",   ler: "todos", gravar: "todos", ... }                     // qualquer perfil grava
 ```
@@ -1216,12 +1217,20 @@ Ele é a regra da **API de dados**: vale para toda leitura e gravação que pass
 Por isso a regra da classe precisa combinar com `entidades.ts` (o teste "coerência" do `npm test` confere):
 
 - `@authenticated('read')`: qualquer logado **lê** direto. Combina com `ler: "todos"`, com leitura `"api"` ou `"funcao"`; ninguém grava direto;
-- tabela com leitura restrita a alguns perfis: leitura `"funcao"`, e a classe também restringe a leitura direta, como a `Usuario` faz (`policy: (claims, item) => claims.email.eq(item.Email)`: cada um lê só a própria linha);
+- tabela com leitura restrita e leitura `"api"`: a classe libera **exatamente** os perfis de `ler` mais o `admin`, pela claim `perfil`, como o `Produto`:
+  ```typescript
+  // entidades.ts: ler: ["operador"]
+  @authenticated('read', { policy: (claims) => claims.perfil.eq('admin').or(claims.perfil.eq('operador')) })
+  ```
+  Exige os dynamic claims ligados no `rayfin.yml`. O teste falha se faltar ou sobrar um perfil na classe;
+- tabela com leitura restrita e leitura `"funcao"`: a classe também restringe a leitura direta, como a `Usuario` faz (`policy: (claims, item) => claims.email.eq(item.Email)`: cada um lê só a própria linha);
 - tabela gravada pela função: a classe **não** libera `create`/`update`/`delete`;
 - tabela gravada pela API: regra de dono em todas as ações, como a `Nota`;
 - nunca deixe a classe sem regra: sem nenhuma, ela recebe `authenticated: *` (ler e gravar direto).
 
-> **Limite sem dynamic claims:** a API de dados só conhece o que está no token de login. Sem a claim `perfil`, uma regra de classe não consegue dizer "só operadores leem", e com `@authenticated('read')` qualquer pessoa logada (até um "sem acesso" de um app fechado) lê a tabela pela API. Por isso, hoje, a leitura `"api"` exige `ler: "todos"`.
+> A API de dados só conhece o que está no token de login. É a claim `perfil` (dynamic claims, abaixo) que deixa uma regra de classe dizer "só operadores leem". Sem ela, com `@authenticated('read')`, qualquer pessoa logada (até um "sem acesso" de um app fechado) lê a tabela pela API.
+>
+> Quando a regra da classe barra a leitura, a API **não dá erro**: a lista vem vazia. Na tela isso não aparece, porque quem não pode ler nem vê o menu da tabela.
 
 ### Dynamic claims: o perfil dentro do token
 
@@ -1237,20 +1246,28 @@ A base já vem com os dynamic claims **ligados**:
 
 **Conferir:** depois do `npx rayfin up`, saia e entre de novo (a claim só entra num token novo) e abra F12 > Console. O app mostra `Claims do token: {..., perfil: "admin"} | perfil pelas funções: admin`. Os dois têm de ser iguais. Numa tela sua: `const claims = await lerClaims()` (`src/api/rayfin.js`).
 
-**Usar numa classe** (toda claim personalizada chega como texto):
+**Usar numa classe** (toda claim personalizada chega como texto). O `Produto` da base já usa:
 
 ```typescript
 @authenticated('read', { policy: (claims) => claims.perfil.eq('admin').or(claims.perfil.eq('operador')) })
 ```
 
+> ⚠️ **Atraso de até 24 horas na troca de perfil.** O perfil fica gravado no token no momento do login, e o token vale **até 24 horas**. Se um admin troca o perfil de alguém na tela Usuários (ou desativa o cadastro, ou tira o e-mail do `ADMINS`):
+>
+> - **pelas funções** (toda gravação, e as tabelas com leitura `"funcao"`): vale **na hora**, porque elas leem o banco a cada chamada;
+> - **pela API de dados** (tabelas com leitura `"api"` e regra com `claims.perfil`, como o `Produto`): a pessoa continua com o perfil antigo **até sair e entrar de novo ou o token vencer (até 24 h)**. Ex.: um operador rebaixado a leitor ainda lê os produtos nesse intervalo; um leitor promovido a operador só passa a ver os produtos depois de entrar de novo.
+>
+> Para a troca valer antes, peça para a pessoa sair e entrar de novo. Para tabelas em que isso não pode esperar (dados sensíveis), use leitura `"funcao"`.
+>
+> O mesmo vale para você ao testar: depois de um `npx rayfin up` que muda o provedor, ou de trocar o próprio perfil, saia e entre de novo (ou use uma janela anônima). O navegador guarda o token antigo.
+
 **Cuidados:**
 
-- o perfil do token só muda no próximo login ou na renovação do token: quem teve o perfil trocado na tela Usuários pode continuar com o antigo por um tempo. As funções sempre leem o perfil atual;
 - o provedor deixa cada login um pouco mais lento, e no cold start das funções pode dar `AUTH_CLAIMS_UNAVAILABLE` (espere e entre de novo);
 - o SQL dentro do provedor depende de um recurso que a plataforma libera à parte e "falha fechado": se não estiver ligado no seu tenant, **o login falha para todos** (`AUTH_CLAIMS_FAILED`);
 - até 8 claims; `role` e as claims padrão (`sub`, `email`...) são reservadas.
 
-**Desligar (se o login quebrar):** em `rayfin.yml`, `dynamicClaims.enabled: false`, e rode `npx rayfin up --exclude-services functions`. O app volta a funcionar só com os perfis pelas funções.
+**Desligar (se o login quebrar):** em `rayfin.yml`, `dynamicClaims.enabled: false`, e rode `npx rayfin up --exclude-services functions`. O login volta na hora. Mas, sem a claim, as tabelas com regra `claims.perfil` (o `Produto`) passam a vir **vazias** pela API. Para elas voltarem, mude-as para `leitura: "funcao"` (ou `ler: "todos"` com `@authenticated('read')`) e publique de novo com `npx rayfin up`. O `npm test` aponta quais tabelas precisam mudar quando os dynamic claims estão desligados.
 
 ---
 
@@ -1434,6 +1451,8 @@ Na dúvida, rode `npx rayfin up`: ele publica tudo.
 | Login fora do portal não volta | A URL não está em `allowedRedirectUris` |
 | Janela de login não abre (bloqueada) | `entrar()` não foi chamado direto num clique |
 | Usuário não abre o app | Falta a permissão **Executar e interagir** no item |
+| Troquei o perfil de alguém e a pessoa ainda vê (ou ainda não vê) uma tabela | Tabela lida pela API com `claims.perfil`: o perfil do token só muda no próximo login (até 24 h). Peça para a pessoa sair e entrar de novo ([seção 12](#dynamic-claims-o-perfil-dentro-do-token)) |
+| Tela de uma tabela lida pela API vem vazia, sem erro | A regra da classe barrou a leitura: perfil do token fora da regra, token antigo (saia e entre de novo) ou dynamic claims desligados |
 | Login falha com `AUTH_CLAIMS_FAILED` / `AUTH_CLAIMS_INVALID_OUTPUT` | O provedor de dynamic claims falhou (ou o SQL nele não está liberado no tenant). Desligue: `dynamicClaims.enabled: false` + `npx rayfin up --exclude-services functions` ([seção 12](#12-perfis-e-permissões)) |
 | `AUTH_CLAIMS_UNAVAILABLE` no login | Cold start das funções. Espere 1–2 min e entre de novo |
 | Ninguém é administrador | Rode `npx rayfin secret set ADMINS` (depois do primeiro `up`) |

@@ -43,8 +43,11 @@ export interface Campo {
 // Por onde a tela lê e grava cada tabela:
 //   "funcao" = pelas funções deste projeto (crud.ts): perfis e todas as validações daqui valem.
 //   "api"    = direto pela API de dados do Fabric, sem função. Quem protege é a regra da CLASSE
-//              (@authenticated em rayfin/data), que NÃO conhece os perfis desta base. Por isso:
-//              - leitura "api" exige ler: "todos" (qualquer pessoa logada lê pela API);
+//              (@authenticated em rayfin/data), que vê o perfil pela claim "perfil" do token (dynamic claims):
+//              - leitura "api" com ler: "todos": a classe usa @authenticated('read');
+//              - leitura "api" com lista de perfis: a classe exige claims.perfil.eq(...) de cada perfil da lista
+//                e do "admin". ATENÇÃO: o perfil do token só muda no próximo login (o token vale até 24 h);
+//                pelas funções a troca de perfil vale na hora;
 //              - gravação "api" só para tabela simples "cada um com o seu" (regra de dono na classe),
 //                sem regra de negócio: as validações daqui viram só conferência na tela.
 //              O teste "coerência" (npm test) confere que as classes batem com o que está aqui.
@@ -79,11 +82,12 @@ export const ENTIDADES: Record<string, Entidade> = {
     },
   },
 
-  // lê pela API de dados; grava pela função (regras de negócio: lista fixa, dono, auditoria)
+  // lê pela API de dados só quem é admin ou operador (claim "perfil" na regra da classe Produto);
+  // grava pela função (regras de negócio: lista fixa, dono, auditoria)
   Produto: {
     tabela: "Produtos",
     leitura: "api",
-    ler: "todos",
+    ler: ["operador"],
     gravar: ["operador"],
     dono: true,
     ordem: "Nome",

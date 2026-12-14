@@ -2,7 +2,12 @@
 import { entity, authenticated, uuid, text, int, decimal, boolean, date } from '@microsoft/rayfin-core';
 
 @entity()
-@authenticated('read')
+// Leitura direta só para quem tem perfil admin ou operador no token (claim "perfil", dos dynamic claims).
+// Tem de bater com ler: ["operador"] em entidades.ts (o admin sempre entra); o npm test confere.
+// Gravação só pelas funções (rayfin/functions), que checam o perfil e as regras de negócio.
+@authenticated('read', {
+  policy: (claims) => claims.perfil.eq('admin').or(claims.perfil.eq('operador')),
+})
 export class Produto {
   @uuid() id!: string;
   @text({ max: 200 }) Nome!: string;

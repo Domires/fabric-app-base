@@ -2,6 +2,7 @@
 // Uso: npm test   (rode depois de mudar tabelas, entidades.ts ou crud.ts)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { criarSqlEmulado } from "./sql-emulado.mjs";
@@ -77,7 +78,7 @@ await teste("acessos devolvidos para a tela seguem entidades.ts", async () => {
   assert.deepEqual(acessos.Produto.busca, ["Nome", "Descricao"]);
   assert.equal(acessos.Produto.campos.DataValidade.tipo, "data");
   assert.deepEqual(so((await crud.quemSou(admin())).acessos.Produto), { ler: true, gravar: true, dono: false, leitura: "api", gravacao: "funcao" });
-  assert.deepEqual(so((await crud.quemSou(leo())).acessos.Produto), { ler: true, gravar: false, dono: true, leitura: "api", gravacao: "funcao" });
+  assert.deepEqual(so((await crud.quemSou(leo())).acessos.Produto), { ler: false, gravar: false, dono: true, leitura: "api", gravacao: "funcao" });
 });
 
 let cat;
@@ -112,8 +113,9 @@ await teste("operador cria produto; tipos e datas convertidos", async () => {
   assert.equal("CampoQueNaoExiste" in prod, false);
 });
 
-await teste("leitor (perfil padrão) lê, mas não grava", async () => {
-  assert.equal((await crud.listar(leo(), "Produto")).itens.length, 1);
+await teste("leitor (perfil padrão) lê categorias, mas não vê produtos nem grava", async () => {
+  assert.equal((await crud.listar(leo(), "Categoria")).itens.length, 1);
+  assert.match(await erro(crud.listar(leo(), "Produto"), 403), /leitor/); // Produto: ler ["operador"]
   assert.match(await erro(crud.salvar(leo(), "Produto", { Nome: "X" }), 403), /leitor/);
   await erro(crud.excluir(leo(), "Produto", prod.id), 403);
 });
@@ -209,6 +211,8 @@ await teste("envelope { ok, data } / { ok: false, status, message }", async () =
 // ---------- coerência: entidades.ts x regras das classes (o que vale na API de dados) ----------
 
 await teste("coerência: cada tabela de entidades.ts bate com a regra da classe", async () => {
+  const yml = readFileSync(path.join(raiz, "rayfin/rayfin.yml"), "utf8");
+  const claimsLigados = /dynamicClaims:\s*\n\s+enabled:\s*true/.test(yml);
   const acoes = (p) => p.permissoes.flatMap((r) => r.actions.map((a) => (typeof a === "string" ? { action: a } : a)));
   for (const [nome, e] of Object.entries(ENTIDADES)) {
     const classe = sql.permissoes[nome];
@@ -220,8 +224,15 @@ await teste("coerência: cada tabela de entidades.ts bate com a regra da classe"
     const { leitura: viaLer, gravacao: viaGravar } = vias(e);
 
     if (viaLer === "api") {
-      assert.equal(e.ler, "todos", `${nome}: leitura "api" exige ler: "todos" (a API de dados não conhece os perfis)`);
       assert.ok(leitura, `${nome}: leitura "api" exige @authenticated('read') na classe`);
+      if (e.ler !== "todos") {
+        // a classe tem de liberar exatamente os perfis de "ler" (mais o admin) pela claim "perfil" do token
+        assert.ok(claimsLigados, `${nome}: leitura "api" com lista de perfis usa a claim "perfil": ligue services.auth.dynamicClaims no rayfin.yml, ou use leitura "funcao"`);
+        const regra = String(leitura.policy?.database || "");
+        const naClasse = [...regra.matchAll(/@claims\.perfil eq '([^']+)'/g)].map((m) => m[1]).sort();
+        const esperado = [...new Set(["admin", ...e.ler])].sort();
+        assert.deepEqual(naClasse, esperado, `${nome}: a regra de leitura da classe deve liberar os perfis ${esperado.join(", ")} com claims.perfil.eq(...) (hoje: ${naClasse.join(", ") || "nenhum"})`);
+      }
     } else if (e.ler !== "todos") {
       assert.ok(!leitura || leitura.policy, `${nome}: leitura restrita a perfis, mas a classe deixa qualquer logado ler tudo pela API. Restrinja com policy`);
     }
