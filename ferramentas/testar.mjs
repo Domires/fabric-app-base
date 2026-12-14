@@ -339,6 +339,15 @@ await teste("dados: gravação pela API confere campos e preenche dono e datas; 
   await dados.excluir("Nota", "nova-id");
   assert.deepEqual(log.find((l) => l.delete).delete, { id: "nova-id" });
 
+  // conferir: valida antes de enviar arquivos (nada é gravado); File ainda não enviado passa no campo "arquivo"
+  const antes = log.length + chamadas.length;
+  const foto = new Blob(["x"], { type: "image/png" });
+  dados.conferir("Produto", { Nome: "Caneta", Foto: foto, Anexo: foto });
+  await assert.rejects(async () => dados.conferir("Produto", { Foto: foto }), (e) => e.status === 400 && /Nome/.test(e.message));
+  await assert.rejects(async () => dados.conferir("Produto", { Nome: "A", Situacao: "Outro", Foto: foto }), (e) => e.status === 400);
+  await assert.rejects(async () => dados.conferir("Produto", { Nome: "A", Foto: "https://site/x.png" }), (e) => e.status === 400);
+  assert.equal(log.length + chamadas.length, antes);
+
   await dados.salvar("Produto", { Nome: "Caneta" }); // Produto grava pela função
   assert.deepEqual(chamadas[0], ["crudSalvar", { entidade: "Produto", registro: { Nome: "Caneta" } }]);
   assert.ok(!log.some((l) => l.entidade === "Produto" && (l.create || l.update)));

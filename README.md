@@ -999,12 +999,17 @@ O `App.jsx` já mostra o `componente` quando a tela tem um. A tela recebe a prop
 ## 11. Upload e exibição de arquivos
 
 ```
- ENVIAR
- <input type="file"> ──► arquivos.enviar(file) ──► Storage: pasta "arquivos"/2026-12/<uuid>__foto.png
-                                │
-                                └── devolve "fabric://arquivos/2026-12/<uuid>__foto.png"
-                                                │
-                     dados.salvar("Produto", { id, Foto: ref }) ──► banco guarda SÓ o texto da referência
+ ESCOLHER (nada é enviado ainda)
+ <input type="file"> ──► o File fica no formulário ──► <Imagem>/<LinkArquivo> mostram direto do computador
+
+ SALVAR
+ dados.conferir(...) ──► campo inválido? para aqui, sem enviar nada
+        │ ok
+ arquivos.enviar(file) (todos os arquivos ao mesmo tempo) ──► Storage: pasta "arquivos"/2026-12/<uuid>__foto.png
+        │
+        └── devolve "fabric://arquivos/2026-12/<uuid>__foto.png"
+                        │
+ dados.salvar("Produto", { id, Foto: ref }) ──► banco guarda SÓ o texto da referência
 
  MOSTRAR
  registro.Foto ("fabric://...") ──► arquivos.url(ref) ──► baixa do Storage ──► "blob:..." ──► <img src> / link
@@ -1030,6 +1035,17 @@ Foto: { tipo: "arquivo" },
 
 Publique com `npx rayfin up`. O formulário genérico já envia, mostra e remove.
 
+**Quando o arquivo é enviado:** só no **Salvar**. Ao escolher, o arquivo fica no formulário e aparece na hora (direto do computador), com o aviso "será enviado ao salvar". Assim:
+
+- **Cancelar** ou **trocar de arquivo** antes de salvar não deixa arquivo perdido no Storage (o navegador não pode apagar arquivos: a pasta só libera `create` e `read`);
+- no Salvar, a tela **confere os campos primeiro** (`dados.conferir`: obrigatório, tipo, tamanho, lista fixa). Se algo estiver errado, mostra o erro **sem enviar** nada;
+- foto e anexo sobem **ao mesmo tempo**, e o botão mostra "Enviando arquivos...";
+- se o envio der certo mas a gravação falhar (ex.: nome repetido, que só o servidor confere), o arquivo já enviado fica guardado no formulário: corrigir e salvar de novo **não envia outra vez**. Só se a pessoa cancelar nesse ponto o arquivo fica sem registro.
+
+O limite de 25 MB é conferido ao escolher (`arquivos.tamanhoMaximo`, igual ao `maxSize` de `rayfin/storage/Arquivos.ts`).
+
+**Por que o envio demora alguns segundos mesmo com arquivo pequeno:** o SDK faz 4 etapas (pede a sessão, espera a URL de envio, manda os bytes direto ao OneLake, confirma e espera concluir), consultando o status em intervalos de 0,5 s, 1 s, 2 s, 4 s... Esse tempo fixo é da plataforma e não é configurável.
+
 ### 11.2 Upload numa tela sua
 
 ```jsx
@@ -1042,6 +1058,8 @@ export default function TrocarFoto({ cliente }) {
   const [ref, setRef] = useState(cliente.Foto);
   const [erro, setErro] = useState("");
 
+  // aqui a troca é imediata: escolheu, envia e grava. Num formulário com "Salvar", guarde o File
+  // e envie só no Salvar, depois de dados.conferir(...), como o CrudTela.jsx faz.
   async function escolher(ev) {
     const arquivo = ev.target.files?.[0];
     if (!arquivo) return;
@@ -1065,7 +1083,7 @@ export default function TrocarFoto({ cliente }) {
 }
 ```
 
-Para usar o endereço direto, por exemplo num `<a href>` ou `<iframe>`: `const url = await arquivos.url(ref);`.
+Para usar o endereço direto, por exemplo num `<a href>` ou `<iframe>`: `const url = await arquivos.url(ref);`. `<Imagem>` e `<LinkArquivo>` também aceitam um `File` ainda não enviado (mostram direto do computador).
 
 ### 11.3 Uma pasta nova no Storage
 

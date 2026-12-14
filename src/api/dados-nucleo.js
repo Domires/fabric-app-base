@@ -88,9 +88,9 @@ export function criarDados({ conexao, chamar, ErroApi }) {
   // Sem função no meio: a conferência abaixo só ajuda quem usa a tela. Quem garante é o banco
   // (tipo, tamanho, obrigatório) e a regra de dono da classe.
 
-  async function salvarApi(entidade, a, registro) {
+  // confere os campos como o servidor faria (menos "unico" e permissões) e devolve os valores prontos
+  function conferirCampos(a, registro) {
     if (!registro || typeof registro !== "object") throw new ErroApi(400, "Dados inválidos.");
-    const { client, usuarioId } = await conexao();
     const novo = !registro.id;
     const valores = {};
     for (const [campo, def] of Object.entries(a.campos)) {
@@ -99,6 +99,13 @@ export function criarDados({ conexao, chamar, ErroApi }) {
       if (def.obrigatorio && (v === null || (novo && v === undefined))) throw new ErroApi(400, `Preencha o campo ${campo}.`);
       if (v !== undefined) valores[campo] = v === null ? null : paraApi(def.tipo, v);
     }
+    return valores;
+  }
+
+  async function salvarApi(entidade, a, registro) {
+    const valores = conferirCampos(a, registro);
+    const { client, usuarioId } = await conexao();
+    const novo = !registro.id;
     const agora = new Date().toISOString();
     try {
       if (novo) {
@@ -159,6 +166,20 @@ export function criarDados({ conexao, chamar, ErroApi }) {
       return a.leitura === "api" ? obterApi(entidade, a, id) : chamar("crudObter", { entidade, id });
     },
 
+    /**
+     * Confere os campos na tela, sem gravar: obrigatório, tipo, tamanho, lista fixa.
+     * Lança ErroApi 400 com a mensagem. Não confere "unico" nem permissões (quem garante é o servidor).
+     * Use antes de um passo caro, como enviar arquivos. Campo "arquivo" com um File (ainda não enviado) passa.
+     */
+    conferir(entidade, registro) {
+      const a = acesso(entidade);
+      const copia = { ...registro };
+      for (const [campo, def] of Object.entries(a.campos)) {
+        if (def.tipo === "arquivo" && isArquivoLocal(copia[campo])) copia[campo] = "fabric://pendente";
+      }
+      conferirCampos(a, copia);
+    },
+
     /** Sem id cria; com id altera só os campos enviados. Devolve o registro gravado. */
     async salvar(entidade, registro) {
       const a = acesso(entidade);
@@ -171,6 +192,9 @@ export function criarDados({ conexao, chamar, ErroApi }) {
     },
   };
 }
+
+// arquivo escolhido na tela e ainda não enviado (File do navegador)
+const isArquivoLocal = (v) => typeof Blob !== "undefined" && v instanceof Blob;
 
 // ---------- conversões (mesmo formato que o crud.ts devolve) ----------
 

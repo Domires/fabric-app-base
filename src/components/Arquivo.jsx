@@ -2,11 +2,17 @@
 import { useEffect, useState } from "react";
 import { arquivos } from "../api/rayfin";
 
+// valor: referência salva (fabric://arquivos/...) ou File escolhido e ainda não enviado (mostra direto do computador)
 export function Imagem({ valor, tamanho = 48 }) {
   const [url, setUrl] = useState(null);
   useEffect(() => {
     let vivo = true;
     setUrl(null);
+    if (valor instanceof Blob) {
+      const local = URL.createObjectURL(valor);
+      setUrl(local);
+      return () => URL.revokeObjectURL(local);
+    }
     if (valor) arquivos.url(valor).then((u) => vivo && setUrl(u)).catch(() => {});
     return () => {
       vivo = false;
@@ -19,6 +25,7 @@ export function Imagem({ valor, tamanho = 48 }) {
 
 export function LinkArquivo({ valor }) {
   if (!valor) return null;
+  if (valor instanceof Blob) return <span>{valor.name}</span>; // ainda não enviado
   async function abrir(ev) {
     ev.preventDefault();
     const url = await arquivos.url(valor);

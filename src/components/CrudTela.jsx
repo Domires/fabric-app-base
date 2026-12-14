@@ -167,21 +167,17 @@ function Formulario({ tela, inicial, relacoes, perfis, onFechar, onSalvo }) {
     inicial.id ? inicial : Object.fromEntries(editaveis.filter((c) => c.padrao !== undefined).map((c) => [c.nome, c.padrao])),
   );
   const [salvando, setSalvando] = useState(false);
-  const [enviando, setEnviando] = useState("");
+  const [enviando, setEnviando] = useState(false); // enviando os arquivos (no "Salvar")
   const [erro, setErro] = useState("");
   const mudar = (nome, valor) => setForm((f) => ({ ...f, [nome]: valor }));
 
-  async function enviarArquivo(campo, arquivo) {
+  // O arquivo escolhido fica só no formulário (File) e é enviado ao Storage no "Salvar".
+  // Assim, cancelar ou trocar de arquivo não deixa arquivo sem registro no Storage.
+  function escolherArquivo(campo, arquivo) {
     if (!arquivo) return;
-    setEnviando(campo.nome);
+    if (arquivo.size > arquivos.tamanhoMaximo) return setErro(`${campo.rotulo || campo.nome}: arquivo maior que 25 MB.`);
     setErro("");
-    try {
-      mudar(campo.nome, await arquivos.enviar(arquivo));
-    } catch (e) {
-      setErro(`Não foi possível enviar o arquivo: ${e.message}`);
-    } finally {
-      setEnviando("");
-    }
+    mudar(campo.nome, arquivo);
   }
 
   async function salvar(ev) {
@@ -193,11 +189,32 @@ function Formulario({ tela, inicial, relacoes, perfis, onFechar, onSalvo }) {
       // num registro novo, campo não preenchido não vai (o servidor usa o "padrao" de entidades.ts)
       const registro = Object.fromEntries(editaveis.map((c) => [c.nome, form.id ? (form[c.nome] ?? null) : form[c.nome]]));
       if (form.id) registro.id = form.id;
+
+      const pendentes = editaveis.filter((c) => registro[c.nome] instanceof Blob);
+      if (pendentes.length) {
+        dados.conferir(tela.entidade, registro); // erro de campo aparece antes de gastar tempo enviando
+        setEnviando(true);
+        // todos os arquivos ao mesmo tempo; a referência volta para o formulário, então um novo
+        // "Salvar" depois de um erro na gravação não envia o mesmo arquivo de novo
+        await Promise.all(
+          pendentes.map(async (c) => {
+            try {
+              registro[c.nome] = await arquivos.enviar(registro[c.nome]);
+            } catch (e) {
+              throw new Error(`Não foi possível enviar o arquivo de ${c.rotulo || c.nome}: ${e.message}`);
+            }
+            mudar(c.nome, registro[c.nome]);
+          }),
+        );
+        setEnviando(false);
+      }
+
       await dados.salvar(tela.entidade, registro);
       onSalvo();
     } catch (e) {
       setErro(e.message);
     } finally {
+      setEnviando(false);
       setSalvando(false);
     }
   }
@@ -218,8 +235,7 @@ function Formulario({ tela, inicial, relacoes, perfis, onFechar, onSalvo }) {
               mudar={mudar}
               relacoes={relacoes}
               perfis={perfis}
-              enviarArquivo={enviarArquivo}
-              enviando={enviando === c.nome}
+              escolherArquivo={escolherArquivo}
             />
           </label>
         ))}
@@ -228,8 +244,8 @@ function Formulario({ tela, inicial, relacoes, perfis, onFechar, onSalvo }) {
           <button type="button" onClick={onFechar}>
             Cancelar
           </button>
-          <button className="primario" disabled={salvando || !!enviando}>
-            {salvando ? "Salvando..." : "Salvar"}
+          <button className="primario" disabled={salvando}>
+            {enviando ? "Enviando arquivos..." : salvando ? "Salvando..." : "Salvar"}
           </button>
         </div>
       </form>
@@ -247,7 +263,7 @@ function isoParaLocal(iso) {
 }
 const localParaIso = (local) => (local ? new Date(local).toISOString() : null);
 
-function Campo({ campo: c, valor, mudar, relacoes, perfis, enviarArquivo, enviando }) {
+function Campo({ campo: c, valor, mudar, relacoes, perfis, escolherArquivo }) {
   const v = valor ?? "";
   switch (c.tipo) {
     case "textoLongo":
@@ -293,10 +309,10 @@ function Campo({ campo: c, valor, mudar, relacoes, perfis, enviarArquivo, envian
     case "imagem":
     case "arquivo":
       return (
-        <div className="arquivo">
+        <div className="arquivo" key={valor instanceof Blob ? "local" : "salvo"}>
           {c.tipo === "imagem" ? <Imagem valor={valor} tamanho={64} /> : <LinkArquivo valor={valor} />}
-          <input type="file" accept={c.tipo === "imagem" ? "image/*" : undefined} onChange={(e) => enviarArquivo(c, e.target.files?.[0])} />
-          {enviando && <small>Enviando...</small>}
+          <input type="file" accept={c.tipo === "imagem" ? "image/*" : undefined} onChange={(e) => escolherArquivo(c, e.target.files?.[0])} />
+          {valor instanceof Blob && <small>será enviado ao salvar</small>}
           {valor && (
             <button type="button" onClick={() => mudar(c.nome, null)}>
               Remover

@@ -151,9 +151,12 @@ const limparNome = (n) =>
 const urls = new Map();
 
 export const arquivos = {
+  /** Tamanho máximo de um arquivo, igual ao maxSize de rayfin/storage/Arquivos.ts. */
+  tamanhoMaximo: 25 * 1024 * 1024,
+
   /** Envia um File e devolve a referência para gravar no registro (fabric://arquivos/...). */
   async enviar(arquivo) {
-    if (arquivo.size > 25 * 1024 * 1024) throw new ErroApi(413, "Arquivo maior que 25 MB.");
+    if (arquivo.size > arquivos.tamanhoMaximo) throw new ErroApi(413, "Arquivo maior que 25 MB.");
     const { client } = await iniciar();
     const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}__${limparNome(arquivo.name)}`;
     await client.storage.arquivos.upload(caminho, arquivo, { contentType: arquivo.type || "application/octet-stream" });
